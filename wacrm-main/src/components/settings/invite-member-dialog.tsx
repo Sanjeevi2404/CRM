@@ -1,0 +1,431 @@
+'use client';
+
+// ============================================================
+// InviteMemberDialog
+//
+// Two-step modal:
+//   1. Form  — role + expiry + optional label → POST creates the invite.
+//   2. Result — the share URL, returned ONCE. Copy-to-clipboard, plus a
+//              "Send via WhatsApp" deep link that pre-fills wa.me with
+//              a friendly message containing the URL.
+//
+// The plaintext token is server-stored only as a SHA-256 hash, so once
+// the result step is dismissed the link is gone forever — the dialog
+// shouts this in copy.
+// ============================================================
+
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { Check, Copy, Loader2, MessageCircle, Phone, Sparkles } from 'lucide-react';
+
+import { Button, buttonVariants } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useTranslations } from 'next-intl';
+import { useAuth } from '@/hooks/use-auth';
+import { useDepartment } from '@/contexts/department-context';
+
+type InviteRole = 'admin' | 'agent' | 'viewer';
+
+interface InviteMemberDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Called after a successful create so the parent re-fetches the
+   *  pending-invitations list. */
+  onCreated: () => void;
+}
+
+const EXPIRY_OPTIONS = [
+  { value: '1', labelKey: 'days1' },
+  { value: '7', labelKey: 'days7' },
+  { value: '30', labelKey: 'days30' },
+];
+
+// Server caps label at 80 chars (see src/app/api/account/invitations/route.ts).
+// Mirror it on the client so we short-circuit before the round-trip
+// rather than letting the user submit and bounce off a 400.
+const MAX_LABEL_LEN = 80;
+
+interface CreatedInvite {
+  url: string;
+  role: InviteRole;
+  expiresInDays: number;
+  /** Snapshotted at creation time so a later account rename can't
+   *  retroactively change the wa.me message text on the result step. */
+  accountName: string;
+}
+
+export function InviteMemberDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: InviteMemberDialogProps) {
+  const t = useTranslations('Settings.invite');
+  const tRoles = useTranslations('Settings.roles');
+  const { account } = useAuth();
+  const { departments } = useDepartment();
+  const [role, setRole] = useState<InviteRole>('agent');
+  const [expiry, setExpiry] = useState<string>('7');
+  const [label, setLabel] = useState('');
+  const [selectedDeptIds, setSelectedDeptIds] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<CreatedInvite | null>(null);
+
+  function reset() {
+    setRole('agent');
+    setExpiry('7');
+    setLabel('');
+    setSelectedDeptIds([]);
+    setResult(null);
+    setSubmitting(false);
+  }
+
+  function toggleDepartment(id: string) {
+    setSelectedDeptIds((prev) =>
+      prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id],
+    );
+  }
+
+  async function handleCreate() {
+    const trimmedLabel = label.trim();
+    if (trimmedLabel.length > MAX_LABEL_LEN) {
+      toast.error(t('labelTooLong', { max: MAX_LABEL_LEN }));
+      return;
+    }
+    if (role !== 'admin' && departments.length > 0 && selectedDeptIds.length === 0) {
+      toast.error('Please assign a department / WhatsApp number for this teammate');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/account/invitations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          role,
+          expiresInDays: Number(expiry),
+          label: trimmedLabel || undefined,
+          department_ids: role === 'admin' ? [] : selectedDeptIds,
+        }),
+      });
+
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        toast.error(payload.error || t('createFailed'));
+        return;
+      }
+
+      const data = (await res.json()) as {
+        url: string;
+        expiresInDays: number;
+      };
+
+      let inviteUrlToDisplay = data.url;
+      try {
+        if (typeof window !== 'undefined' && window.location.origin) {
+          const parsed = new URL(data.url);
+          if (parsed.hostname.includes('example.com') || parsed.origin !== window.location.origin) {
+            inviteUrlToDisplay = `${window.location.origin}${parsed.pathname}`;
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to parse invite URL:', e);
+      }
+
+      setResult({
+        url: inviteUrlToDisplay,
+        role,
+        expiresInDays: data.expiresInDays,
+        // Snapshot the account name into the result so the wa.me
+        // share message has team context. Falls back to a generic
+        // string if `account` hasn't loaded yet (shouldn't happen
+        // — the dialog requires admin+ which requires a loaded
+        // profile — but stay safe).
+        accountName: account?.name ?? t('fallbackAccountName'),
+      });
+      onCreated();
+    } catch (err) {
+      console.error('[InviteMemberDialog] create error:', err);
+      toast.error(t('networkError'));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function copyToClipboard() {
+    if (!result) return;
+    try {
+      await navigator.clipboard.writeText(result.url);
+      toast.success(t('copied'));
+    } catch {
+      // Most likely "not in a secure context" — happens on http://
+      // local IPs. Surface the link in the toast so the admin can
+      // hand-copy it.
+      toast.error(t('clipboardBlocked'));
+    }
+  }
+
+  function whatsappShareUrl(url: string): string {
+    // Include the account name so the recipient knows which team
+    // they're being invited to before clicking through. This matters
+    // for users in multi-team contexts where "our wacrm account"
+    // wouldn't be enough to disambiguate.
+    const accountName = result?.accountName ?? t('fallbackAccountName');
+    const message = t('whatsappMessage', { accountName, expiresInDays: result?.expiresInDays ?? 0, url });
+    return `https://wa.me/?text=${encodeURIComponent(message)}`;
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // Reset state when the dialog closes — both for cancel and
+        // for dismissal after a successful create. The plaintext URL
+        // is intentionally NOT preserved across opens.
+        if (!next) reset();
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent className="bg-popover border-border sm:max-w-md">
+        {result ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-popover-foreground">
+                <Sparkles className="size-4 text-primary" />
+                {t('inviteCreated')}
+              </DialogTitle>
+              <DialogDescription className="text-muted-foreground">
+                {t.rich('inviteCreatedDesc', {
+                  role: tRoles(result.role),
+                  days: result.expiresInDays,
+                  bold: (chunks: React.ReactNode) => <strong>{chunks}</strong>
+                })}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-3 py-2">
+              <Label className="text-muted-foreground">{t('inviteLink')}</Label>
+              <div className="flex gap-2">
+                <Input
+                  readOnly
+                  value={result.url}
+                  className="bg-muted border-border text-foreground font-mono text-xs"
+                  onFocus={(e) => e.currentTarget.select()}
+                />
+                <Button
+                  type="button"
+                  onClick={copyToClipboard}
+                  className="bg-primary hover:bg-primary/90 text-primary-foreground shrink-0"
+                >
+                  <Copy className="size-4" />
+                  {t('copy')}
+                </Button>
+              </div>
+
+              {/* Higher-contrast amber than the original 10% / amber-200.
+                  Reviewed against slate-900 to meet WCAG AAA for body
+                  text (target ratio 7:1). Border bumped to /50, bg to
+                  /15, foreground promoted to amber-100 for the strong
+                  intro, amber-200 for the body. */}
+              <div className="rounded-md border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-xs text-amber-200">
+                <strong className="font-semibold text-amber-100">
+                  {t('saveLinkNow')}
+                </strong>{' '}
+                {t('saveLinkHint')}
+              </div>
+
+              {/* Anchor styled with `buttonVariants` rather than wrapping
+                  in <Button asChild>. The wacrm Button is the Base UI
+                  ButtonPrimitive — it has no Radix-style asChild slot.
+                  Direct anchor preserves right-click "Open in new tab"
+                  behaviour too. */}
+              <a
+                href={whatsappShareUrl(result.url)}
+                target="_blank"
+                rel="noreferrer noopener"
+                className={buttonVariants({
+                  variant: 'outline',
+                  className:
+                    'w-full border-border text-muted-foreground hover:bg-muted',
+                })}
+              >
+                <MessageCircle className="size-4" />
+                {t('sendViaWhatsApp')}
+              </a>
+            </div>
+
+            <DialogFooter className="bg-popover border-border">
+              <Button
+                onClick={() => onOpenChange(false)}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
+              >
+                {t('done')}
+              </Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle className="text-popover-foreground">{t('dialogTitle')}</DialogTitle>
+              <DialogDescription className="text-muted-foreground">
+                {t('dialogDesc')}
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 py-2">
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">{t('roleLabel')}</Label>
+                <Select
+                  value={role}
+                  onValueChange={(v) => v && setRole(v as InviteRole)}
+                >
+                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                    <SelectValue>{tRoles(role)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="admin">{tRoles('admin')}</SelectItem>
+                    <SelectItem value="agent">{tRoles('agent')}</SelectItem>
+                    <SelectItem value="viewer">{tRoles('viewer')}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {tRoles(`${role}Hint` as 'adminHint' | 'agentHint' | 'viewerHint')}
+                </p>
+              </div>
+
+              {role !== 'admin' && departments.length > 0 && (
+                <div className="space-y-2">
+                  <Label className="text-muted-foreground">
+                    Assign Department &amp; WhatsApp Number
+                  </Label>
+                  <div className="rounded-lg border border-border bg-muted/40 p-2 space-y-1 max-h-40 overflow-y-auto">
+                    {departments.map((dept) => {
+                      const isSelected = selectedDeptIds.includes(dept.id);
+                      const phoneSummary =
+                        dept.channels && dept.channels.length > 0
+                          ? dept.channels
+                              .map((c) => c.display_phone_number || c.channel_name)
+                              .join(', ')
+                          : 'No number linked';
+                      return (
+                        <button
+                          key={dept.id}
+                          type="button"
+                          onClick={() => toggleDepartment(dept.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded p-2 text-left text-xs transition-colors ${
+                            isSelected
+                              ? 'bg-primary/15 text-foreground font-medium'
+                              : 'hover:bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                isSelected
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-muted-foreground/40'
+                              }`}
+                            >
+                              {isSelected && <Check className="h-3 w-3" />}
+                            </div>
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: dept.color }}
+                            />
+                            <span className="truncate">{dept.name}</span>
+                          </div>
+                          <span className="flex items-center gap-1 text-[10px] font-mono shrink-0 text-muted-foreground">
+                            <Phone className="h-2.5 w-2.5 text-emerald-400" />
+                            <span className="truncate max-w-[140px]">{phoneSummary}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    This teammate will only see inbox, pipelines, flows, automations, broadcasts, and contacts for their assigned department.
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">{t('validForLabel')}</Label>
+                <Select
+                  value={expiry}
+                  onValueChange={(v) => v && setExpiry(v)}
+                >
+                  <SelectTrigger className="w-full bg-muted border-border text-foreground">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {EXPIRY_OPTIONS.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {t(opt.labelKey as Parameters<typeof t>[0])}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-muted-foreground">
+                  {t('labelTitle')}{' '}
+                  <span className="text-xs text-muted-foreground">{t('optional')}</span>
+                </Label>
+                <Input
+                  placeholder={t('labelPlaceholder')}
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  maxLength={MAX_LABEL_LEN}
+                  className="bg-muted border-border text-foreground placeholder:text-muted-foreground"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t('labelHint')}
+                </p>
+              </div>
+            </div>
+
+            <DialogFooter className="bg-popover border-border">
+              <Button
+                variant="outline"
+                onClick={() => onOpenChange(false)}
+                className="border-border text-muted-foreground hover:bg-muted"
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                onClick={handleCreate}
+                disabled={submitting}
+                className="bg-primary hover:bg-primary/90 text-primary-foreground"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    {t('creating')}
+                  </>
+                ) : (
+                  t('generateLink')
+                )}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
