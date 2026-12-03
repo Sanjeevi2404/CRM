@@ -2,6 +2,7 @@
 
 import { Suspense, useMemo } from "react"
 import { useSearchParams } from "next/navigation"
+import { useDepartment } from "@/contexts/department-context"
 
 import {
   AutomationBuilder,
@@ -26,6 +27,23 @@ export default function NewAutomationPage() {
 function NewAutomationPageInner() {
   const params = useSearchParams()
   const template = params.get("template") as TemplateSlug | null
+  const channelIdsParam = params.get("channelIds")
+  const { activeDepartmentId, activeDepartment } = useDepartment()
+
+  const initialChannelIds = useMemo(() => {
+    if (channelIdsParam) {
+      return channelIdsParam.split(",").map((s) => s.trim()).filter(Boolean)
+    }
+    if (activeDepartmentId !== "all" && activeDepartmentId !== "none") {
+      return activeDepartment?.channels?.map((c) => c.id) ?? []
+    }
+    return []
+  }, [channelIdsParam, activeDepartmentId, activeDepartment])
+
+  const initialDeptId =
+    activeDepartmentId !== "all" && activeDepartmentId !== "none"
+      ? activeDepartmentId
+      : null
 
   const initial: BuilderInitial = useMemo(() => {
     if (template && AUTOMATION_TEMPLATES[template]) {
@@ -48,6 +66,9 @@ function NewAutomationPageInner() {
         trigger_type: t.trigger_type,
         trigger_config: t.trigger_config as Record<string, unknown>,
         is_active: false,
+        department_id: initialDeptId,
+        channel_id: initialChannelIds[0] || null,
+        channel_ids: initialChannelIds,
         steps,
       }
     }
@@ -57,9 +78,12 @@ function NewAutomationPageInner() {
       trigger_type: "new_message_received" as AutomationTriggerType,
       trigger_config: {},
       is_active: false,
+      department_id: initialDeptId,
+      channel_id: initialChannelIds[0] || null,
+      channel_ids: initialChannelIds,
       steps: [],
     }
-  }, [template])
+  }, [template, initialDeptId, initialChannelIds])
 
   return <AutomationBuilder initial={initial} />
 }

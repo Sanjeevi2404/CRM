@@ -934,6 +934,8 @@ async function processMessage(
       context: {
         message_text: inboundText,
         conversation_id: conversation.id,
+        channel_id: channelId || conversation.channel_id || undefined,
+        department_id: (conversation as { department_id?: string | null }).department_id ?? undefined,
         // Only set on interactive taps; drives the interactive_reply
         // trigger's exact-id match.
         interactive_reply_id: interactiveReplyId ?? undefined,

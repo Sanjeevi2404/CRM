@@ -41,6 +41,13 @@ export default function EditAutomationPage({
         trigger_type: body.automation.trigger_type as AutomationTriggerType,
         trigger_config: body.automation.trigger_config ?? {},
         is_active: !!body.automation.is_active,
+        department_id: body.automation.department_id ?? null,
+        channel_id: body.automation.channel_id ?? null,
+        channel_ids: Array.isArray(body.automation.channel_ids)
+          ? body.automation.channel_ids
+          : body.automation.channel_id
+            ? [body.automation.channel_id]
+            : [],
         steps: fromServerSteps((body.steps ?? []) as ServerStepNode[]),
       })
     }

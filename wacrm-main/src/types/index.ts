@@ -752,6 +752,9 @@ export interface Automation {
   is_active: boolean;
   execution_count: number;
   last_executed_at?: string | null;
+  department_id?: string | null;
+  channel_id?: string | null;
+  channel_ids?: string[] | null;
   created_at: string;
   updated_at: string;
 }

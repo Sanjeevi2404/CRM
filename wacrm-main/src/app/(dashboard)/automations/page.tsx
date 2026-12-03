@@ -17,12 +17,15 @@ import {
   Users,
   PhoneCall,
   Loader2,
+  Phone,
+  Globe,
 } from "lucide-react"
 
 import { createClient } from "@/lib/supabase/client"
 import { useCan } from "@/hooks/use-can"
 import { useDepartment } from "@/contexts/department-context"
 import { useTranslations } from "next-intl"
+import { ChannelMultiSelect, type ChannelItem, formatChannelLabel } from "@/components/flows/channel-multi-select"
 import type { Automation } from "@/types"
 import { Button } from "@/components/ui/button"
 import { GatedButton } from "@/components/ui/gated-button"
@@ -67,6 +70,8 @@ export default function AutomationsPage() {
   const tGate = useTranslations("GatedButton")
   const { activeDepartmentId, activeDepartment } = useDepartment()
   const [automations, setAutomations] = useState<Automation[] | null>(null)
+  const [channels, setChannels] = useState<ChannelItem[]>([])
+  const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([])
   const [error, setError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Automation | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -74,12 +79,21 @@ export default function AutomationsPage() {
   async function load() {
     try {
       const supabase = createClient()
-      const { data, error: fetchErr } = await supabase
-        .from("automations")
-        .select("*")
-        .order("created_at", { ascending: false })
-      if (fetchErr) throw fetchErr
-      setAutomations((data ?? []) as Automation[])
+      const [autoRes, chRes] = await Promise.all([
+        supabase
+          .from("automations")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        fetch("/api/channels/whatsapp").catch(() => null),
+      ])
+      if (autoRes.error) throw autoRes.error
+      setAutomations((autoRes.data ?? []) as Automation[])
+      if (chRes && chRes.ok) {
+        const chJson = await chRes.json().catch(() => null)
+        if (chJson && Array.isArray(chJson.channels)) {
+          setChannels(chJson.channels)
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("loadFailed"))
     }
@@ -138,7 +152,8 @@ export default function AutomationsPage() {
   }
 
   async function startFromTemplate(slug: TemplateSlug) {
-    router.push(`/automations/new?template=${slug}`)
+    const chQuery = selectedChannelIds.length > 0 ? `&channelIds=${encodeURIComponent(selectedChannelIds.join(","))}` : ""
+    router.push(`/automations/new?template=${slug}${chQuery}`)
   }
 
   if (error) {
@@ -161,19 +176,28 @@ export default function AutomationsPage() {
   }
 
   const visibleAutomations = automations.filter((a: any) => {
-    if (activeDepartmentId === "all") return true
-    if (a.department_id === activeDepartmentId) return true
-    const deptChIds = new Set(activeDepartment?.channels?.map((c) => c.id) ?? [])
-    if (a.channel_id && deptChIds.has(a.channel_id)) return true
-    if (Array.isArray(a.channel_ids) && a.channel_ids.some((cid: string) => deptChIds.has(cid))) return true
-    return false
+    if (activeDepartmentId !== "all") {
+      const deptChIds = new Set(activeDepartment?.channels?.map((c) => c.id) ?? [])
+      const matchesDept = a.department_id === activeDepartmentId
+      const matchesDeptCh =
+        (a.channel_id && deptChIds.has(a.channel_id)) ||
+        (Array.isArray(a.channel_ids) && a.channel_ids.some((cid: string) => deptChIds.has(cid)))
+      if (!matchesDept && !matchesDeptCh) return false
+    }
+    if (selectedChannelIds.length > 0) {
+      const matchesSingle = a.channel_id && selectedChannelIds.includes(a.channel_id)
+      const matchesMulti =
+        Array.isArray(a.channel_ids) && a.channel_ids.some((cid: string) => selectedChannelIds.includes(cid))
+      if (!matchesSingle && !matchesMulti) return false
+    }
+    return true
   })
 
   const showTemplates = visibleAutomations.length < 3
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">{t("title")}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -181,10 +205,22 @@ export default function AutomationsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {channels.length > 0 && (
+            <ChannelMultiSelect
+              channels={channels}
+              selectedIds={selectedChannelIds}
+              onChange={setSelectedChannelIds}
+              placeholder="All Numbers"
+              className="w-52 bg-muted"
+            />
+          )}
           <GatedButton
             canAct={canCreate}
             gateReason={tGate("reasons.createAutomations")}
-            onClick={() => router.push("/automations/new")}
+            onClick={() => {
+              const chQuery = selectedChannelIds.length > 0 ? `?channelIds=${encodeURIComponent(selectedChannelIds.join(","))}` : ""
+              router.push(`/automations/new${chQuery}`)
+            }}
             className="bg-primary text-primary-foreground hover:bg-primary/90"
           >
             <Plus className="h-4 w-4" />
@@ -234,6 +270,7 @@ export default function AutomationsPage() {
             <AutomationCard
               key={a.id}
               automation={a}
+              channels={channels}
               onToggle={(next) => toggleActive(a, next)}
               onEdit={() => router.push(`/automations/${a.id}/edit`)}
               onDuplicate={() => duplicate(a)}
@@ -278,6 +315,7 @@ export default function AutomationsPage() {
 
 function AutomationCard({
   automation,
+  channels,
   onToggle,
   onEdit,
   onDuplicate,
@@ -286,6 +324,7 @@ function AutomationCard({
   t,
 }: {
   automation: Automation
+  channels: ChannelItem[]
   onToggle: (next: boolean) => void
   onEdit: () => void
   onDuplicate: () => void
@@ -299,6 +338,23 @@ function AutomationCard({
   const triggerLabel = isKnownTrigger(automation.trigger_type)
     ? tTriggers(`${automation.trigger_type}.label`)
     : automation.trigger_type
+
+  const assignedChIds = Array.isArray(automation.channel_ids) && automation.channel_ids.length > 0
+    ? automation.channel_ids
+    : automation.channel_id
+      ? [automation.channel_id]
+      : []
+  const matchedChannels = channels.filter((c) => assignedChIds.includes(c.id))
+  const channelBadgeText =
+    matchedChannels.length === 0
+      ? "All Numbers (Global)"
+      : matchedChannels.length === 1
+        ? formatChannelLabel(
+            matchedChannels[0].channel_name,
+            matchedChannels[0].display_phone_number || matchedChannels[0].phone_number_id,
+          )
+        : `${matchedChannels.length} Numbers`
+
   return (
     <li className="rounded-xl border border-border bg-card transition-colors hover:border-border">
       <div className="flex items-center gap-4 p-4">
@@ -314,7 +370,7 @@ function AutomationCard({
           onClick={onEdit}
           className="min-w-0 flex-1 text-left"
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="truncate text-sm font-semibold text-foreground">
               {automation.name}
             </span>
@@ -324,6 +380,21 @@ function AutomationCard({
                 <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
               </span>
             )}
+            <span
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
+                matchedChannels.length > 0
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                  : "border-sky-500/30 bg-sky-500/10 text-sky-400",
+              )}
+            >
+              {matchedChannels.length > 0 ? (
+                <Phone className="h-2.5 w-2.5 shrink-0" />
+              ) : (
+                <Globe className="h-2.5 w-2.5 shrink-0" />
+              )}
+              <span>{channelBadgeText}</span>
+            </span>
           </div>
           {automation.description && (
             <p className="mt-0.5 truncate text-xs text-muted-foreground">{automation.description}</p>

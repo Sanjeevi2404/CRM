@@ -39,6 +39,10 @@ export interface AutomationContext {
   message_text?: string
   /** Conversation the event belongs to, if any. */
   conversation_id?: string
+  /** WhatsApp channel ID (`whatsapp_channels.id`) the inbound event arrived on. */
+  channel_id?: string | null
+  /** Department ID the conversation belongs to. */
+  department_id?: string | null
   /** Arbitrary variables accumulated during execution. */
   vars?: Record<string, unknown>
   /** The tag id that was added, for tag_added trigger. */
@@ -103,10 +107,13 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
     // on it through the service-role client — so an unvalidated id let a
     // caller inject a message into another tenant's conversation. Refuse
     // the same way: silently, with no existence oracle.
+    let resolvedChannelId: string | null = input.context?.channel_id ?? null
+    let resolvedDeptId: string | null = input.context?.department_id ?? null
+
     if (input.context?.conversation_id) {
       const { data: conv, error: convErr } = await db
         .from('conversations')
-        .select('id')
+        .select('id, channel_id, department_id')
         .eq('id', input.context.conversation_id)
         .eq('account_id', input.accountId)
         .maybeSingle()
@@ -120,6 +127,12 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
           input.context.conversation_id,
         )
         return
+      }
+      if (!resolvedChannelId && (conv as { channel_id?: string | null }).channel_id) {
+        resolvedChannelId = (conv as { channel_id?: string | null }).channel_id ?? null
+      }
+      if (!resolvedDeptId && (conv as { department_id?: string | null }).department_id) {
+        resolvedDeptId = (conv as { department_id?: string | null }).department_id ?? null
       }
     }
 
@@ -137,6 +150,7 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
     if (!automations || automations.length === 0) return
 
     for (const automation of automations as Automation[]) {
+      if (!automationMatchesChannel(automation, resolvedChannelId, resolvedDeptId)) continue
       if (!triggerMatches(automation, input.context)) continue
       try {
         await executeAutomation(automation, input)
@@ -147,6 +161,31 @@ export async function runAutomationsForTrigger(input: DispatchInput): Promise<vo
   } catch (err) {
     console.error('[automations] dispatch failed:', err)
   }
+}
+
+export function automationMatchesChannel(
+  automation: Pick<Automation, 'channel_id' | 'channel_ids' | 'department_id'>,
+  channelId?: string | null,
+  departmentId?: string | null,
+): boolean {
+  const hasChannelIds =
+    Array.isArray(automation.channel_ids) && automation.channel_ids.length > 0
+  const hasSingleChannel = Boolean(automation.channel_id)
+
+  if (hasChannelIds || hasSingleChannel) {
+    if (!channelId) return false
+    const inList = hasChannelIds && automation.channel_ids!.includes(channelId)
+    const isSingle = automation.channel_id === channelId
+    return inList || isSingle
+  }
+
+  if (automation.department_id) {
+    if (!departmentId) return false
+    return automation.department_id === departmentId
+  }
+
+  // No channel or department bound -> runs globally across all numbers.
+  return true
 }
 
 /**
@@ -256,6 +295,16 @@ export async function resumeAwaitingReply(input: AwaitingReplyInput): Promise<bo
     }
     const pending = rows?.[0] as PendingRow | undefined
     if (!pending) return false
+
+    // Multi-number isolation: do not resume a wait-for-reply parked on a
+    // different WhatsApp number's conversation thread.
+    if (
+      pending.context?.conversation_id &&
+      input.context?.conversation_id &&
+      pending.context.conversation_id !== input.context.conversation_id
+    ) {
+      return false
+    }
 
     // Claim it. Gated on the CURRENT status so two deliveries racing on
     // the same parked run can't both resume it.

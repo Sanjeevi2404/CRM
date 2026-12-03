@@ -117,14 +117,16 @@ export async function PATCH(
     return NextResponse.json({ error: t('common.notFound') }, { status: 404 })
   }
 
+  let allowedDepts: string[] | null = null
   if (role === 'agent' || role === 'viewer') {
     const { data: dmRows } = await admin
       .from('department_members')
       .select('department_id')
       .eq('account_id', accountId)
       .eq('user_id', userId)
-    const allowedDepts = (dmRows ?? []).map((r: any) => r.department_id as string).filter(Boolean)
-    if (!existing.department_id || !allowedDepts.includes(existing.department_id)) {
+    const userDeptIds = (dmRows ?? []).map((r: any) => r.department_id as string).filter(Boolean)
+    allowedDepts = userDeptIds
+    if (!existing.department_id || !userDeptIds.includes(existing.department_id)) {
       return NextResponse.json({ error: t('common.notFound') }, { status: 404 })
     }
   }
@@ -138,6 +140,42 @@ export async function PATCH(
     'is_active',
   ] as const) {
     if (k in body) update[k] = body[k]
+  }
+
+  if ('channel_ids' in body) {
+    let arr = Array.isArray(body.channel_ids)
+      ? body.channel_ids.filter((id: unknown): id is string => typeof id === 'string' && Boolean(id))
+      : []
+    if (allowedDepts !== null) {
+      const { data: chRows } = await admin
+        .from('whatsapp_channels')
+        .select('id, department_id')
+        .eq('account_id', accountId)
+        .in('department_id', allowedDepts)
+      const allowedChIds = new Set((chRows ?? []).map((r: any) => r.id as string))
+      arr = arr.filter((cid: string) => allowedChIds.has(cid))
+      if (arr.length === 0 && chRows && chRows.length > 0) {
+        arr = [chRows[0].id as string]
+      }
+    }
+    update.channel_ids = arr
+    update.channel_id = arr[0] || null
+  } else if ('channel_id' in body) {
+    const cid = typeof body.channel_id === 'string' && body.channel_id ? body.channel_id : null
+    update.channel_id = cid
+    update.channel_ids = cid ? [cid] : []
+  }
+
+  if ('department_id' in body) {
+    if (allowedDepts !== null) {
+      const requestedDept = typeof body.department_id === 'string' ? body.department_id : null
+      update.department_id =
+        requestedDept && allowedDepts.includes(requestedDept)
+          ? requestedDept
+          : (allowedDepts[0] ?? existing.department_id)
+    } else {
+      update.department_id = body.department_id || null
+    }
   }
 
   // If this PATCH leaves the automation active (either explicitly

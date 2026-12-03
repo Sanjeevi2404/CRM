@@ -52,6 +52,9 @@ export async function POST(
       description: original.description,
       trigger_type: original.trigger_type,
       trigger_config: original.trigger_config,
+      department_id: original.department_id ?? null,
+      channel_id: original.channel_id ?? null,
+      channel_ids: Array.isArray(original.channel_ids) ? original.channel_ids : [],
       is_active: false,
     })
     .select()

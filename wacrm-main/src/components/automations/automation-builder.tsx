@@ -10,6 +10,7 @@ import {
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { useDepartment } from "@/contexts/department-context"
+import { ChannelMultiSelect, type ChannelItem } from "@/components/flows/channel-multi-select"
 import { toast } from "sonner"
 import {
   ArrowLeft,
@@ -107,6 +108,9 @@ export interface BuilderInitial {
   trigger_type: AutomationTriggerType
   trigger_config: Record<string, unknown>
   is_active: boolean
+  department_id?: string | null
+  channel_id?: string | null
+  channel_ids?: string[] | null
   steps: BuilderStep[]
 }
 
@@ -659,8 +663,24 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
   const isEditing = !!initial.id
   const [state, setState] = useState<BuilderInitial>(initial)
   const { activeDepartmentId, activeDepartment } = useDepartment()
+  const [channels, setChannels] = useState<ChannelItem[]>([])
   const [saving, setSaving] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch("/api/channels/whatsapp")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && Array.isArray(data.channels)) {
+          setChannels(data.channels)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   function patchTop<K extends keyof BuilderInitial>(key: K, value: BuilderInitial[K]) {
     setState((s) => ({ ...s, [key]: value }))
@@ -695,6 +715,20 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
   async function save() {
     setSaving(true)
     try {
+      const chIds = Array.isArray(state.channel_ids)
+        ? state.channel_ids
+        : state.channel_id
+          ? [state.channel_id]
+          : !isEditing && activeDepartmentId !== "all" && activeDepartmentId !== "none"
+            ? (activeDepartment?.channels?.map((c) => c.id) ?? [])
+            : []
+      const deptId =
+        state.department_id !== undefined
+          ? state.department_id
+          : !isEditing && activeDepartmentId !== "all" && activeDepartmentId !== "none"
+            ? activeDepartmentId
+            : null
+
       const payload = {
         name: state.name || t("untitled"),
         description: state.description || null,
@@ -702,13 +736,9 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
         trigger_config: state.trigger_config,
         is_active: state.is_active,
         steps: toApiSteps(state.steps),
-        ...(!isEditing && activeDepartmentId !== "all" && activeDepartmentId !== "none"
-          ? {
-              department_id: activeDepartmentId,
-              channel_id: activeDepartment?.channels?.[0]?.id ?? null,
-              channel_ids: activeDepartment?.channels?.map((c) => c.id) ?? [],
-            }
-          : {}),
+        channel_ids: chIds,
+        channel_id: chIds[0] || null,
+        department_id: deptId,
       }
 
       const res = isEditing
@@ -768,6 +798,21 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
           placeholder={t("untitled")}
           className="min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 text-sm font-semibold text-foreground placeholder:text-muted-foreground focus:bg-muted focus:outline-none sm:text-base"
         />
+        {channels.length > 0 && (
+          <ChannelMultiSelect
+            channels={channels}
+            selectedIds={state.channel_ids || (state.channel_id ? [state.channel_id] : [])}
+            onChange={(newIds) => {
+              const primaryCh = channels.find((c) => c.id === newIds[0])
+              setState((s) => ({
+                ...s,
+                channel_ids: newIds,
+                channel_id: newIds[0] || null,
+                department_id: primaryCh?.department_id ?? s.department_id ?? null,
+              }))
+            }}
+          />
+        )}
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="hidden sm:inline">{t("active")}</span>
           <Switch
