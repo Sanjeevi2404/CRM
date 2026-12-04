@@ -785,14 +785,21 @@ export async function executeLocalQuery<T = any>(
       statusText: 'Bad Request',
     }
   } catch (err: any) {
+    const errMessage =
+      err?.message ||
+      (Array.isArray(err?.errors) && err.errors.length > 0
+        ? err.errors.map((e: any) => e?.message || String(e)).join('; ')
+        : '') ||
+      err?.code ||
+      'Database query error'
     if (err?.code === '23505') {
       console.warn(`[executeLocalQuery] Unique conflict on ${spec.table} (${err.constraint || err.detail || '23505'})`)
     } else {
-      console.error('[executeLocalQuery] Error:', err.message || err)
+      console.error('[executeLocalQuery] Error:', errMessage)
     }
     return {
       data: null,
-      error: { message: err.message, code: err.code, details: err.detail },
+      error: { message: errMessage, code: err?.code, details: err?.detail },
       status: 500,
       statusText: 'Internal Server Error',
     }

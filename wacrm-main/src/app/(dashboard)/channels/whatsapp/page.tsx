@@ -6,9 +6,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
-  ChevronDown,
   Copy,
-  ExternalLink,
   Info,
   Key,
   Loader2,
@@ -16,10 +14,7 @@ import {
   Phone,
   Plus,
   QrCode,
-  Radio,
   RefreshCw,
-  Share2,
-  ShieldAlert,
   Sparkles,
   Star,
   Trash2,
@@ -70,7 +65,6 @@ export default function WhatsAppChannelsPage() {
   const [copiedWabaId, setCopiedWabaId] = useState<string | null>(null);
 
   // Manual configuration form state
-  const [manualFormOpen, setManualFormOpen] = useState(false);
   const [savingManual, setSavingManual] = useState(false);
   const [channelName, setChannelName] = useState("");
   const [phoneNumberId, setPhoneNumberId] = useState("");
@@ -264,7 +258,6 @@ export default function WhatsAppChannelsPage() {
       setWabaId("");
       setAccessToken("");
       setIsDefaultNumber(false);
-      setManualFormOpen(false);
       setConnectModalOpen(false);
       fetchChannels();
     } catch (err: any) {
@@ -325,10 +318,6 @@ export default function WhatsAppChannelsPage() {
       toast.success("WABA ID copied!");
     }
   };
-
-  const defaultChannel = channels.find((c) => c.is_default) || channels[0];
-  const cleanPhone = defaultChannel?.display_phone_number?.replace(/[^0-9]/g, "") || "";
-  const waMeLink = cleanPhone ? `https://wa.me/${cleanPhone}?text=Hi` : "";
 
   return (
     <div className="mx-auto max-w-5xl space-y-8 p-4 sm:p-6 lg:p-8">
@@ -535,194 +524,6 @@ export default function WhatsAppChannelsPage() {
             </div>
           )}
         </CardContent>
-      </Card>
-
-      {/* Get More Chats Section (from Zenvlo Screenshot 3) */}
-      {channels.length > 0 && defaultChannel && (
-        <div className="space-y-4">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight">Get more chats</h2>
-            <p className="text-xs text-muted-foreground">
-              Free ways for customers to message your default number ({defaultChannel.display_phone_number}) in one tap.
-            </p>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            {/* Chat Link Card */}
-            <Card className="border-border/60 bg-card/60 backdrop-blur-sm p-4 sm:p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2 font-medium">
-                  <ExternalLink className="h-4 w-4 text-primary" />
-                  <span>Chat link</span>
-                </div>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                A wa.me link with a ready first message. Share it on Instagram bio, website, SMS, or ads.
-              </p>
-              <div className="mt-4 flex items-center gap-2">
-                <Input
-                  readOnly
-                  value={waMeLink}
-                  className="h-8 font-mono text-xs bg-background/50"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleCopy(waMeLink, "link")}
-                  className="h-8 shrink-0 text-xs gap-1"
-                >
-                  {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedLink ? "Copied" : "Copy"}
-                </Button>
-              </div>
-            </Card>
-
-            {/* QR Code Card */}
-            <Card className="border-border/60 bg-card/60 backdrop-blur-sm p-4 sm:p-5">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2 font-medium">
-                  <QrCode className="h-4 w-4 text-primary" />
-                  <span>QR code</span>
-                </div>
-              </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Print it for the shop counter, invoices, product packaging, and business cards.
-              </p>
-              <div className="mt-4 flex items-center justify-between">
-                <span className="text-xs font-mono text-muted-foreground">
-                  Scan to chat: {defaultChannel.display_phone_number}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setQrModalChannel(defaultChannel)}
-                  className="h-8 text-xs gap-1"
-                >
-                  <QrCode className="h-3.5 w-3.5" /> View QR Code
-                </Button>
-              </div>
-            </Card>
-          </div>
-        </div>
-      )}
-
-      {/* Advanced: Manual Configuration (Admin Fallback) Accordion (from Screenshot 3) */}
-      <Card className="border-border/60 bg-card/40 backdrop-blur-sm">
-        <button
-          type="button"
-          onClick={() => setManualFormOpen(!manualFormOpen)}
-          className="flex w-full items-center justify-between p-4 sm:p-6 text-left transition-colors hover:bg-muted/20"
-        >
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary border border-primary/20">
-              <Radio className="h-4 w-4" />
-            </div>
-            <div>
-              <span className="text-sm font-semibold text-foreground">
-                Advanced: Manual Configuration (Admin Fallback)
-              </span>
-              <p className="text-xs text-muted-foreground">
-                Directly connect an existing WhatsApp Cloud API number using Meta Graph API credentials.
-              </p>
-            </div>
-          </div>
-          <ChevronDown
-            className={`h-4 w-4 text-muted-foreground transition-transform duration-200 ${
-              manualFormOpen ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-
-        {manualFormOpen && (
-          <CardContent className="border-t border-border/40 p-4 sm:p-6 pt-4">
-            <form onSubmit={handleSaveManual} className="space-y-4 max-w-xl">
-              <div>
-                <Label htmlFor="channelName" className="text-xs">
-                  Channel Label (e.g. &quot;Support Number&quot;, &quot;Sales Line&quot;)
-                </Label>
-                <Input
-                  id="channelName"
-                  placeholder="e.g. Primary Support Line"
-                  value={channelName}
-                  onChange={(e) => setChannelName(e.target.value)}
-                  className="mt-1 h-9 text-xs"
-                />
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <Label htmlFor="phoneNumberId" className="text-xs">
-                    Phone Number ID <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    id="phoneNumberId"
-                    placeholder="e.g. 1430468810146368"
-                    value={phoneNumberId}
-                    onChange={(e) => setPhoneNumberId(e.target.value)}
-                    required
-                    className="mt-1 h-9 font-mono text-xs"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="wabaId" className="text-xs">
-                    WhatsApp Business Account ID (WABA ID) <span className="text-rose-500">*</span>
-                  </Label>
-                  <Input
-                    id="wabaId"
-                    placeholder="e.g. 1130094566101009"
-                    value={wabaId}
-                    onChange={(e) => setWabaId(e.target.value)}
-                    required
-                    className="mt-1 h-9 font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="accessToken" className="text-xs">
-                  Permanent System User Access Token <span className="text-rose-500">*</span>
-                </Label>
-                <Input
-                  id="accessToken"
-                  type="password"
-                  placeholder="EAAG..."
-                  value={accessToken}
-                  onChange={(e) => setAccessToken(e.target.value)}
-                  required
-                  className="mt-1 h-9 font-mono text-xs"
-                />
-                <p className="mt-1 text-[11px] text-muted-foreground">
-                  Your token is AES-256-GCM encrypted at rest and never shared.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2 pt-2">
-                <input
-                  type="checkbox"
-                  id="isDefault"
-                  checked={isDefaultNumber}
-                  onChange={(e) => setIsDefaultNumber(e.target.checked)}
-                  className="h-4 w-4 rounded border-border"
-                />
-                <Label htmlFor="isDefault" className="text-xs cursor-pointer">
-                  Set this as the default sending number for new chats and broadcasts
-                </Label>
-              </div>
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  disabled={savingManual}
-                  className="h-9 gap-2 text-xs bg-emerald-600 hover:bg-emerald-500 text-white"
-                >
-                  {savingManual ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
-                  {savingManual ? "Connecting & Validating..." : "Save and Connect Number"}
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        )}
       </Card>
 
       {/* Connect WhatsApp Modal */}

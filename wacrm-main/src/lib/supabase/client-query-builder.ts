@@ -154,12 +154,33 @@ export class ClientQueryBuilder<T = any> implements PromiseLike<{ data: any; err
     onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
   ): Promise<TResult1 | TResult2> {
     const execute = async (): Promise<{ data: any; error: any; count?: number | null }> => {
-      const res = await fetch('/api/db/query', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(this.spec),
-      })
-      return res.json()
+      try {
+        const res = await fetch('/api/db/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.spec),
+        })
+        const contentType = res.headers.get('content-type') || ''
+        if (!contentType.includes('application/json')) {
+          return {
+            data: null,
+            error: { message: `Query failed with HTTP ${res.status}`, code: String(res.status) },
+          }
+        }
+        const json = await res.json()
+        if (!res.ok && !json?.error) {
+          return {
+            data: null,
+            error: { message: `Query failed with HTTP ${res.status}`, code: String(res.status) },
+          }
+        }
+        return json
+      } catch (err: any) {
+        return {
+          data: null,
+          error: { message: err?.message || 'Network error executing query' },
+        }
+      }
     }
 
     return execute().then(onfulfilled, onrejected)
