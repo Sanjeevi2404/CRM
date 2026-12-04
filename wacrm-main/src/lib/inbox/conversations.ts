@@ -1,4 +1,75 @@
 import type { Conversation, Contact, Tag } from "@/types";
+import type { Department } from "@/contexts/department-context";
+
+/**
+ * Resolve which Department owns a WhatsApp channel (or conversation),
+ * checking explicit `department_id` first and falling back to department
+ * channel membership by `id` or `phone_number_id`.
+ */
+export function findDepartmentForChannel(
+  departments: Department[],
+  target?: {
+    id?: string | null;
+    channel_id?: string | null;
+    phone_number_id?: string | null;
+    department_id?: string | null;
+  } | null,
+): Department | null {
+  if (!target || departments.length === 0) return null;
+  if (target.department_id) {
+    const byId = departments.find((d) => d.id === target.department_id);
+    if (byId) return byId;
+  }
+  const channelId = target.channel_id ?? target.id;
+  const phoneId = target.phone_number_id;
+  if (!channelId && !phoneId) return null;
+  return (
+    departments.find((d) =>
+      d.channels?.some(
+        (ch) =>
+          (channelId && ch.id === channelId) ||
+          (phoneId && ch.phone_number_id === phoneId),
+      ),
+    ) ?? null
+  );
+}
+
+/** Filter WhatsApp channels to those belonging to the selected department. */
+export function filterChannelsByDepartment<
+  T extends {
+    id?: string | null;
+    phone_number_id?: string | null;
+    department_id?: string | null;
+  },
+>(channels: T[], departments: Department[], activeDepartmentId: string): T[] {
+  if (activeDepartmentId === "all") return channels;
+  if (activeDepartmentId === "none") return [];
+  return channels.filter(
+    (ch) => findDepartmentForChannel(departments, ch)?.id === activeDepartmentId,
+  );
+}
+
+/** Check whether a WhatsApp conversation belongs to the active department. */
+export function isConversationInDepartment(
+  conv: Conversation,
+  activeDepartmentId: string,
+  activeDepartment: Department | null,
+): boolean {
+  if (activeDepartmentId === "all") return true;
+  if (!activeDepartment) return false;
+  const deptChannelIds = new Set(
+    activeDepartment.channels?.map((ch) => ch.id) || [],
+  );
+  const deptPhoneIds = new Set(
+    activeDepartment.channels?.map((ch) => ch.phone_number_id) || [],
+  );
+  return (
+    (conv as Conversation & { department_id?: string | null }).department_id ===
+      activeDepartmentId ||
+    Boolean(conv.channel_id && deptChannelIds.has(conv.channel_id)) ||
+    Boolean(conv.phone_number_id && deptPhoneIds.has(conv.phone_number_id))
+  );
+}
 
 /**
  * Conversation select that embeds the contact plus its tags, so the Inbox

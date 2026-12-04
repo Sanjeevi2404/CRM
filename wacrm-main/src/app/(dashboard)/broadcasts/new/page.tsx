@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { useDepartment } from '@/contexts/department-context';
+import { filterChannelsByDepartment } from '@/lib/inbox/conversations';
 import { toast } from 'sonner';
 import { MessageTemplate } from '@/types';
 import type { ChannelItem } from '@/components/flows/channel-multi-select';
@@ -27,7 +28,7 @@ export default function NewBroadcastPage() {
   const router = useRouter();
   const t = useTranslations('Broadcasts.new');
   const { accountId } = useAuth();
-  const { activeDepartmentId } = useDepartment();
+  const { departments, activeDepartmentId } = useDepartment();
   const { createAndSendBroadcast, isProcessing, progress } = useBroadcastSending();
 
   const [currentStep, setCurrentStep] = useState(0);
@@ -58,10 +59,6 @@ export default function NewBroadcastPage() {
       .then((json) => {
         if (!cancelled && Array.isArray(json?.channels)) {
           setChannels(json.channels);
-          const def = json.channels.find((c: any) => c.is_default) || json.channels[0];
-          if (def) {
-            setSelectedChannelId(def.id);
-          }
         }
       })
       .catch(() => {});
@@ -69,6 +66,22 @@ export default function NewBroadcastPage() {
       cancelled = true;
     };
   }, []);
+
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, activeDepartmentId),
+    [channels, departments, activeDepartmentId],
+  );
+
+  useEffect(() => {
+    if (scopedChannels.length === 0) {
+      if (selectedChannelId) setSelectedChannelId('');
+      return;
+    }
+    if (!scopedChannels.some((c) => c.id === selectedChannelId)) {
+      const def = scopedChannels.find((c: any) => c.is_default) || scopedChannels[0];
+      if (def) setSelectedChannelId(def.id);
+    }
+  }, [scopedChannels, selectedChannelId]);
 
   async function handleSend() {
     if (!template) return;
@@ -260,7 +273,7 @@ export default function NewBroadcastPage() {
               onNameChange={setName}
               template={template}
               audience={audience}
-              channels={channels}
+              channels={scopedChannels}
               selectedChannelId={selectedChannelId}
               onChannelIdChange={setSelectedChannelId}
               onSend={handleSend}

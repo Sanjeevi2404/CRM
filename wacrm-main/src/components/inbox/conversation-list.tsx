@@ -4,6 +4,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
+  filterChannelsByDepartment,
+  findDepartmentForChannel,
+  isConversationInDepartment,
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
@@ -31,6 +34,7 @@ interface WhatsAppChannelInfo {
   phone_number_id: string;
   display_phone_number?: string | null;
   verified_name?: string | null;
+  department_id?: string | null;
   is_default: boolean;
   status?: string;
 }
@@ -83,7 +87,7 @@ export function ConversationList({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>(initialFilter);
   const { mode } = useWorkspaceMode();
-  const { activeDepartmentId, activeDepartment } = useDepartment();
+  const { departments, activeDepartmentId, activeDepartment } = useDepartment();
   const [channelFilter, setChannelFilter] = useState<"all" | "whatsapp" | "instagram">(
     mode === "creator" ? "instagram" : "whatsapp"
   );
@@ -118,7 +122,7 @@ export function ConversationList({
     return { byPhone, byId };
   }, [channelsList]);
 
-  const getChannelLabel = useCallback(
+  const getChannelInfo = useCallback(
     (conv: Conversation) => {
       if (conv.channel_type === "instagram") return null;
       const ch = conv.phone_number_id
@@ -126,15 +130,62 @@ export function ConversationList({
         : conv.channel_id
         ? channelsMap.byId.get(conv.channel_id)
         : null;
-      if (ch) {
-        return ch.channel_name || ch.display_phone_number || (ch.phone_number_id ? `...${ch.phone_number_id.slice(-6)}` : "WhatsApp");
-      }
-      if (conv.phone_number_id) {
-        return `...${conv.phone_number_id.slice(-6)}`;
-      }
-      return "WhatsApp";
+      const label = ch
+        ? ch.channel_name || ch.display_phone_number || (ch.phone_number_id ? `...${ch.phone_number_id.slice(-6)}` : "WhatsApp")
+        : conv.phone_number_id
+        ? `...${conv.phone_number_id.slice(-6)}`
+        : "WhatsApp";
+      const dept = findDepartmentForChannel(departments, {
+        id: ch?.id,
+        channel_id: conv.channel_id,
+        phone_number_id: ch?.phone_number_id ?? conv.phone_number_id,
+        department_id: ch?.department_id ?? (conv as any).department_id,
+      });
+      return { label, department: dept };
     },
-    [channelsMap]
+    [channelsMap, departments]
+  );
+
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channelsList, departments, activeDepartmentId),
+    [channelsList, departments, activeDepartmentId]
+  );
+
+  useEffect(() => {
+    if (selectedPhoneNumberId === "all") return;
+    const stillVisible = scopedChannels.some(
+      (ch) => (ch.phone_number_id || ch.id) === selectedPhoneNumberId
+    );
+    if (!stillVisible) {
+      setSelectedPhoneNumberId("all");
+    }
+  }, [scopedChannels, selectedPhoneNumberId]);
+
+  const departmentWhatsappConversations = useMemo(
+    () =>
+      conversations.filter(
+        (c) =>
+          (c.channel_type === "whatsapp" || !c.channel_type) &&
+          isConversationInDepartment(c, activeDepartmentId, activeDepartment)
+      ),
+    [conversations, activeDepartmentId, activeDepartment]
+  );
+
+  const selectedChannel = useMemo(() => {
+    if (selectedPhoneNumberId === "all") return null;
+    return (
+      scopedChannels.find(
+        (ch) => (ch.phone_number_id || ch.id) === selectedPhoneNumberId
+      ) ??
+      channelsMap.byPhone.get(selectedPhoneNumberId) ??
+      channelsMap.byId.get(selectedPhoneNumberId) ??
+      null
+    );
+  }, [selectedPhoneNumberId, scopedChannels, channelsMap]);
+
+  const selectedChannelDept = useMemo(
+    () => findDepartmentForChannel(departments, selectedChannel),
+    [departments, selectedChannel]
   );
 
   useEffect(() => {
@@ -264,19 +315,11 @@ export function ConversationList({
 
     // Channel filter (All / WhatsApp / Instagram)
     if (channelFilter === "whatsapp") {
-      result = result.filter((c) => c.channel_type === "whatsapp" || !c.channel_type);
-
-      // Department filter: when a department is active, scope to that department's conversations
-      if (activeDepartmentId !== "all" && activeDepartment) {
-        const deptChannelIds = new Set(activeDepartment.channels?.map((ch) => ch.id) || []);
-        const deptPhoneIds = new Set(activeDepartment.channels?.map((ch) => ch.phone_number_id) || []);
-        result = result.filter(
-          (c) =>
-            (c as any).department_id === activeDepartmentId ||
-            (c.channel_id && deptChannelIds.has(c.channel_id)) ||
-            (c.phone_number_id && deptPhoneIds.has(c.phone_number_id))
-        );
-      }
+      result = result.filter(
+        (c) =>
+          (c.channel_type === "whatsapp" || !c.channel_type) &&
+          isConversationInDepartment(c, activeDepartmentId, activeDepartment)
+      );
 
       // Multi-number filter: restrict to selected phone number
       if (selectedPhoneNumberId !== "all") {
@@ -387,7 +430,7 @@ export function ConversationList({
         </div>
 
         {/* Multi-Number Switcher (WhatsApp Business) */}
-        {mode !== "creator" && channelFilter === "whatsapp" && channelsList.length > 0 && (
+        {mode !== "creator" && channelFilter === "whatsapp" && scopedChannels.length > 0 && (
           <div className="flex items-center justify-between gap-1.5 pt-0.5">
             <span className="text-[11px] font-medium text-muted-foreground shrink-0">Number:</span>
             <DropdownMenu>
@@ -396,20 +439,36 @@ export function ConversationList({
                   <span
                     className={cn(
                       "h-2 w-2 shrink-0 rounded-full",
-                      selectedPhoneNumberId === "all" ? "bg-emerald-500" : "bg-emerald-400"
+                      selectedPhoneNumberId === "all" ? "bg-emerald-500" : ""
                     )}
+                    style={
+                      selectedPhoneNumberId !== "all"
+                        ? { backgroundColor: selectedChannelDept?.color || "#34d399" }
+                        : undefined
+                    }
                   />
                   <span className="truncate">
                     {selectedPhoneNumberId === "all"
-                      ? `All Numbers (${channelsList.length})`
-                      : (channelsMap.byPhone.get(selectedPhoneNumberId)?.channel_name ||
-                         channelsMap.byPhone.get(selectedPhoneNumberId)?.display_phone_number ||
+                      ? `All Numbers (${scopedChannels.length})`
+                      : (selectedChannel?.channel_name ||
+                         selectedChannel?.display_phone_number ||
                          `...${selectedPhoneNumberId.slice(-6)}`)}
                   </span>
+                  {selectedPhoneNumberId !== "all" && selectedChannelDept && (
+                    <span
+                      className="shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.2 text-[10px] font-medium border border-border/70 bg-background/70 text-muted-foreground"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: selectedChannelDept.color }}
+                      />
+                      <span className="truncate max-w-[76px]">{selectedChannelDept.name}</span>
+                    </span>
+                  )}
                 </span>
                 <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-64 border-border bg-popover shadow-lg">
+              <DropdownMenuContent align="start" className="w-72 border-border bg-popover shadow-lg">
                 <DropdownMenuItem
                   onClick={() => setSelectedPhoneNumberId("all")}
                   className={cn(
@@ -424,14 +483,15 @@ export function ConversationList({
                     <span>All Connected Numbers</span>
                   </span>
                   <span className="text-[10px] text-muted-foreground font-mono">
-                    {conversations.filter((c) => c.channel_type === "whatsapp" || !c.channel_type).length} chats
+                    {departmentWhatsappConversations.length} chats
                   </span>
                 </DropdownMenuItem>
-                {channelsList.map((ch) => {
+                {scopedChannels.map((ch) => {
                   const keyId = ch.phone_number_id || ch.id;
-                  const chatCount = conversations.filter(
+                  const chatCount = departmentWhatsappConversations.filter(
                     (c) => c.phone_number_id === ch.phone_number_id || c.channel_id === ch.id
                   ).length;
+                  const dept = findDepartmentForChannel(departments, ch);
                   return (
                     <DropdownMenuItem
                       key={ch.id}
@@ -443,15 +503,28 @@ export function ConversationList({
                           : "text-popover-foreground"
                       )}
                     >
-                      <div className="flex w-full items-center justify-between">
-                        <span className="flex items-center gap-1.5 truncate font-medium">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 min-w-0 font-medium">
+                          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
                           <span className="truncate">{ch.channel_name}</span>
                           {ch.is_default && (
-                            <span className="text-[9px] px-1 py-0.2 rounded bg-muted text-muted-foreground border border-border">Default</span>
+                            <span className="shrink-0 text-[9px] px-1 py-0.2 rounded bg-muted text-muted-foreground border border-border">Default</span>
+                          )}
+                          {dept ? (
+                            <span className="shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.2 text-[9px] font-medium bg-muted/80 text-foreground border border-border/80">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: dept.color }}
+                              />
+                              <span className="truncate max-w-[84px]">{dept.name}</span>
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[9px] px-1 py-0.2 rounded bg-muted/50 text-muted-foreground border border-border/50">
+                              No dept
+                            </span>
                           )}
                         </span>
-                        <span className="text-[10px] text-muted-foreground font-mono">{chatCount} chats</span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground font-mono">{chatCount} chats</span>
                       </div>
                       <div className="text-[10px] text-muted-foreground pl-3 font-mono">
                         {ch.display_phone_number || (ch.phone_number_id ? `ID: ...${ch.phone_number_id.slice(-6)}` : "")}
@@ -645,16 +718,21 @@ export function ConversationList({
           </div>
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
-              <ConversationItem
-                key={conv.id}
-                conversation={conv}
-                isActive={conv.id === activeConversationId}
-                onSelect={handleSelect}
-                t={t}
-                channelLabel={getChannelLabel(conv)}
-              />
-            ))}
+            {filtered.map((conv) => {
+              const info = getChannelInfo(conv);
+              return (
+                <ConversationItem
+                  key={conv.id}
+                  conversation={conv}
+                  isActive={conv.id === activeConversationId}
+                  onSelect={handleSelect}
+                  t={t}
+                  channelLabel={info?.label ?? null}
+                  departmentLabel={info?.department?.name ?? null}
+                  departmentColor={info?.department?.color ?? null}
+                />
+              );
+            })}
           </div>
         )}
       </ScrollArea>
@@ -668,6 +746,8 @@ interface ConversationItemProps {
   onSelect: (conversation: Conversation) => void;
   t: ReturnType<typeof useTranslations>;
   channelLabel?: string | null;
+  departmentLabel?: string | null;
+  departmentColor?: string | null;
 }
 
 function ConversationItem({
@@ -676,6 +756,8 @@ function ConversationItem({
   onSelect,
   t,
   channelLabel,
+  departmentLabel,
+  departmentColor,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
@@ -756,14 +838,26 @@ function ConversationItem({
           </div>
         </div>
         {channelLabel && conversation.channel_type !== "instagram" && (
-          <div className="mt-1 flex items-center">
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
             <span
               title={`Received on ${channelLabel}`}
-              className="inline-flex items-center gap-1 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20 max-w-[200px]"
+              className="inline-flex items-center gap-1 rounded bg-muted/80 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400 border border-emerald-500/20 max-w-[160px]"
             >
               <Phone className="h-2.5 w-2.5 shrink-0 text-emerald-400" />
               <span className="truncate">{channelLabel}</span>
             </span>
+            {departmentLabel && (
+              <span
+                title={`Department: ${departmentLabel}`}
+                className="inline-flex items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground border border-border/70 max-w-[110px]"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: departmentColor || "#10b981" }}
+                />
+                <span className="truncate">{departmentLabel}</span>
+              </span>
+            )}
           </div>
         )}
       </div>

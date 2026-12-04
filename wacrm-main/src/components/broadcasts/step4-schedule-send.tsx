@@ -28,6 +28,8 @@ import {
   type ChannelItem,
   formatChannelLabel,
 } from '@/components/flows/channel-multi-select';
+import { useDepartment } from '@/contexts/department-context';
+import { findDepartmentForChannel } from '@/lib/inbox/conversations';
 
 interface Step4Props {
   name: string;
@@ -59,6 +61,7 @@ export function Step4ScheduleSend({
   onChannelIdChange = () => {},
 }: Step4Props) {
   const t = useTranslations('Broadcasts.wizard');
+  const { departments } = useDepartment();
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
@@ -139,11 +142,21 @@ export function Step4ScheduleSend({
                   ch.channel_name,
                   ch.display_phone_number || ch.phone_number_id
                 );
+                const dept = findDepartmentForChannel(departments, ch);
                 return (
                   <SelectItem key={ch.id} value={ch.id}>
                     <span className="flex items-center gap-2">
                       <Phone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                       <span>{label}</span>
+                      {dept && (
+                        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.2 text-[10px] text-muted-foreground border border-border/70">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: dept.color }}
+                          />
+                          {dept.name}
+                        </span>
+                      )}
                     </span>
                   </SelectItem>
                 );

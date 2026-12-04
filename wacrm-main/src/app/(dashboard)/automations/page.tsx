@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import Link from "next/link"
@@ -24,6 +24,7 @@ import {
 import { createClient } from "@/lib/supabase/client"
 import { useCan } from "@/hooks/use-can"
 import { useDepartment } from "@/contexts/department-context"
+import { filterChannelsByDepartment } from "@/lib/inbox/conversations"
 import { useTranslations } from "next-intl"
 import { ChannelMultiSelect, type ChannelItem, formatChannelLabel } from "@/components/flows/channel-multi-select"
 import type { Automation } from "@/types"
@@ -68,10 +69,23 @@ export default function AutomationsPage() {
   const canCreate = useCan("send-messages")
   const t = useTranslations("Automations.list")
   const tGate = useTranslations("GatedButton")
-  const { activeDepartmentId, activeDepartment } = useDepartment()
+  const { departments, activeDepartmentId, activeDepartment } = useDepartment()
   const [automations, setAutomations] = useState<Automation[] | null>(null)
   const [channels, setChannels] = useState<ChannelItem[]>([])
   const [selectedChannelIds, setSelectedChannelIds] = useState<string[]>([])
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, activeDepartmentId),
+    [channels, departments, activeDepartmentId]
+  )
+
+  useEffect(() => {
+    setSelectedChannelIds((prev) => {
+      if (prev.length === 0) return prev
+      const allowed = new Set(scopedChannels.map((c) => c.id))
+      const next = prev.filter((id) => allowed.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [scopedChannels])
   const [error, setError] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Automation | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -205,7 +219,7 @@ export default function AutomationsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {channels.length > 0 && (
+          {scopedChannels.length > 0 && (
             <ChannelMultiSelect
               channels={channels}
               selectedIds={selectedChannelIds}

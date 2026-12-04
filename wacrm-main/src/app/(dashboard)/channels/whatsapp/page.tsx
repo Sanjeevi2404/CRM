@@ -1,7 +1,12 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import Link from "next/link";
+import { useDepartment } from "@/contexts/department-context";
+import {
+  filterChannelsByDepartment,
+  findDepartmentForChannel,
+} from "@/lib/inbox/conversations";
 import {
   ArrowLeft,
   Check,
@@ -50,6 +55,7 @@ interface ChannelItem {
   verified_name?: string;
   quality_rating: string;
   status: "connected" | "disconnected" | "failed";
+  department_id?: string | null;
   is_default: boolean;
   source: string;
   connected_at: string;
@@ -57,7 +63,12 @@ interface ChannelItem {
 }
 
 export default function WhatsAppChannelsPage() {
+  const { departments, activeDepartmentId } = useDepartment();
   const [channels, setChannels] = useState<ChannelItem[]>([]);
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, activeDepartmentId),
+    [channels, departments, activeDepartmentId]
+  );
   const [loading, setLoading] = useState(true);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [qrModalChannel, setQrModalChannel] = useState<ChannelItem | null>(null);
@@ -357,8 +368,8 @@ export default function WhatsAppChannelsPage() {
             <div>
               <CardTitle className="text-lg font-semibold">Connected Numbers</CardTitle>
               <CardDescription className="text-xs">
-                Active WhatsApp Business accounts ({channels.length}{" "}
-                {channels.length === 1 ? "Number" : "Numbers"})
+                Active WhatsApp Business accounts ({scopedChannels.length}{" "}
+                {scopedChannels.length === 1 ? "Number" : "Numbers"})
               </CardDescription>
             </div>
             <Button
@@ -376,7 +387,7 @@ export default function WhatsAppChannelsPage() {
             <div className="flex items-center justify-center py-12">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
-          ) : channels.length === 0 ? (
+          ) : scopedChannels.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-8 text-center sm:p-12">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                 <Phone className="h-6 w-6" />
@@ -395,7 +406,9 @@ export default function WhatsAppChannelsPage() {
             </div>
           ) : (
             <div className="divide-y divide-border/40">
-              {channels.map((ch) => (
+              {scopedChannels.map((ch) => {
+                const dept = findDepartmentForChannel(departments, ch);
+                return (
                 <div
                   key={ch.id}
                   className="flex flex-col gap-4 p-4 transition-colors hover:bg-muted/20 sm:flex-row sm:items-center sm:justify-between sm:p-6"
@@ -416,6 +429,18 @@ export default function WhatsAppChannelsPage() {
                             className="h-5 gap-1 border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-400 font-medium"
                           >
                             <Star className="h-2.5 w-2.5 fill-amber-400" /> Default Number
+                          </Badge>
+                        )}
+                        {dept && (
+                          <Badge
+                            variant="outline"
+                            className="h-5 gap-1 border-border/80 bg-muted/60 text-[10px] text-foreground font-medium"
+                          >
+                            <span
+                              className="h-1.5 w-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: dept.color }}
+                            />
+                            {dept.name}
                           </Badge>
                         )}
                         <Badge
@@ -520,7 +545,8 @@ export default function WhatsAppChannelsPage() {
                     </DropdownMenu>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>

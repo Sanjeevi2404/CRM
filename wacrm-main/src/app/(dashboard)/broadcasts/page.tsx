@@ -19,6 +19,7 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { getBroadcastStatus } from '@/lib/broadcast-status';
 import { useTranslations } from 'next-intl';
 import { useDepartment } from '@/contexts/department-context';
+import { filterChannelsByDepartment } from '@/lib/inbox/conversations';
 import {
   ChannelMultiSelect,
   type ChannelItem,
@@ -114,6 +115,20 @@ export default function BroadcastsPage() {
   useEffect(() => {
     fetchBroadcasts();
   }, []);
+
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, activeDepartmentId),
+    [channels, departments, activeDepartmentId],
+  );
+
+  useEffect(() => {
+    setSelectedChannelIds((prev) => {
+      if (prev.length === 0) return prev;
+      const allowed = new Set(scopedChannels.map((c) => c.id));
+      const next = prev.filter((id) => allowed.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [scopedChannels]);
 
   const anySending = useMemo(
     () => broadcasts.some((b) => b.status === 'sending'),
@@ -234,7 +249,7 @@ export default function BroadcastsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {channels.length > 0 && (
+          {scopedChannels.length > 0 && (
             <ChannelMultiSelect
               channels={channels}
               selectedIds={selectedChannelIds}

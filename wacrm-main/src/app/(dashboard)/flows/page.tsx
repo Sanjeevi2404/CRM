@@ -34,6 +34,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { useDepartment } from "@/contexts/department-context";
+import { filterChannelsByDepartment } from "@/lib/inbox/conversations";
 import { ChannelMultiSelect, type ChannelItem, formatChannelLabel } from "@/components/flows/channel-multi-select";
 
 interface FlowRow {
@@ -339,6 +340,7 @@ export default function FlowsPage() {
                   channels={channels}
                   selectedIds={selectedChannelIds}
                   onChange={setSelectedChannelIds}
+                  departmentIdOverride={selectedDeptId ?? activeDepartmentId}
                   className="w-full max-w-full h-10 bg-muted"
                   placeholder="All Numbers (Global)"
                 />
@@ -346,7 +348,18 @@ export default function FlowsPage() {
               {departments.length > 0 && (
                 <select
                   value={selectedDeptId || ""}
-                  onChange={(e) => setSelectedDeptId(e.target.value || null)}
+                  onChange={(e) => {
+                    const nextDeptId = e.target.value || null;
+                    setSelectedDeptId(nextDeptId);
+                    const allowed = new Set(
+                      filterChannelsByDepartment(
+                        channels,
+                        departments,
+                        nextDeptId ?? "all",
+                      ).map((c) => c.id),
+                    );
+                    setSelectedChannelIds((prev) => prev.filter((id) => allowed.has(id)));
+                  }}
                   className="h-10 rounded-md border border-border bg-muted px-3 text-xs text-foreground focus:outline-none"
                 >
                   <option value="">🌐 Department: All / Global</option>

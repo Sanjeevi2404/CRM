@@ -1,8 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  filterChannelsByDepartment,
+  findDepartmentForChannel,
+  isConversationInDepartment,
   matchesContactFilters,
   normalizeConversation,
 } from "./conversations";
+import type { Department } from "@/contexts/department-context";
 import type { Conversation } from "@/types";
 
 function makeConversation(
@@ -141,5 +145,80 @@ describe("normalizeConversation", () => {
     };
     // A contactless row passes through untouched (consumers use `?.`).
     expect(normalizeConversation(raw).contact).toBeNull();
+  });
+});
+
+describe("department channel and conversation scoping", () => {
+  const departments: Department[] = [
+    {
+      id: "dept-sales",
+      account_id: "a1",
+      name: "Sales",
+      color: "#10b981",
+      member_count: 1,
+      created_at: "",
+      updated_at: "",
+      channels: [
+        {
+          id: "ch-sales",
+          channel_name: "Do365 Primary",
+          phone_number_id: "pn-sales",
+          is_default: true,
+        },
+      ],
+    },
+    {
+      id: "dept-billing",
+      account_id: "a1",
+      name: "Billing",
+      color: "#3b82f6",
+      member_count: 1,
+      created_at: "",
+      updated_at: "",
+      channels: [
+        {
+          id: "ch-bill-1",
+          channel_name: "Test Number",
+          phone_number_id: "pn-bill-1",
+          is_default: false,
+        },
+        {
+          id: "ch-bill-2",
+          channel_name: "Test Number",
+          phone_number_id: "pn-bill-2",
+          is_default: false,
+        },
+      ],
+    },
+  ];
+
+  const channels = [
+    { id: "ch-sales", phone_number_id: "pn-sales", department_id: "dept-sales" },
+    { id: "ch-bill-1", phone_number_id: "pn-bill-1", department_id: null },
+    { id: "ch-bill-2", phone_number_id: "pn-bill-2", department_id: "dept-billing" },
+  ];
+
+  it("resolves channel department via department_id or linked department channels", () => {
+    expect(findDepartmentForChannel(departments, channels[0])?.name).toBe("Sales");
+    expect(findDepartmentForChannel(departments, channels[1])?.name).toBe("Billing");
+    expect(findDepartmentForChannel(departments, { id: "unknown" })).toBeNull();
+  });
+
+  it("returns all channels for 'all' and only matching department channels when filtered", () => {
+    expect(filterChannelsByDepartment(channels, departments, "all")).toHaveLength(3);
+    expect(filterChannelsByDepartment(channels, departments, "dept-sales")).toEqual([
+      channels[0],
+    ]);
+    expect(filterChannelsByDepartment(channels, departments, "dept-billing")).toHaveLength(2);
+    expect(filterChannelsByDepartment(channels, departments, "none")).toEqual([]);
+  });
+
+  it("scopes conversations to the active department", () => {
+    const salesConv = { ...makeConversation(null), phone_number_id: "pn-sales" };
+    const billingConv = { ...makeConversation(null), channel_id: "ch-bill-1" };
+    expect(isConversationInDepartment(salesConv, "all", null)).toBe(true);
+    expect(isConversationInDepartment(salesConv, "dept-sales", departments[0])).toBe(true);
+    expect(isConversationInDepartment(billingConv, "dept-sales", departments[0])).toBe(false);
+    expect(isConversationInDepartment(salesConv, "none", null)).toBe(false);
   });
 });

@@ -4,6 +4,8 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } fr
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
+import { useDepartment } from "@/contexts/department-context";
+import { findDepartmentForChannel } from "@/lib/inbox/conversations";
 import { PresenceDot } from "@/components/presence/presence-dot";
 import { presenceLabel } from "@/lib/presence";
 import { cn } from "@/lib/utils";
@@ -88,6 +90,7 @@ interface WhatsAppChannelInfo {
   phone_number_id: string;
   display_phone_number?: string | null;
   verified_name?: string | null;
+  department_id?: string | null;
   is_default: boolean;
   status?: string;
 }
@@ -235,8 +238,8 @@ export function MessageThread({
     return conversation.phone_number_id
       ? channelsMap.byPhone.get(conversation.phone_number_id)
       : conversation.channel_id
-      ? channelsMap.byId.get(conversation.channel_id)
-      : null;
+        ? channelsMap.byId.get(conversation.channel_id)
+        : null;
   }, [conversation, channelsMap]);
 
   const channelLabel = useMemo(() => {
@@ -255,6 +258,17 @@ export function MessageThread({
 
   const { user } = useAuth();
   const { getPresence, getRow, now } = usePresence();
+  const { departments } = useDepartment();
+  const activeChannelDept = useMemo(
+    () =>
+      findDepartmentForChannel(departments, {
+        id: activeChannel?.id,
+        channel_id: conversation?.channel_id,
+        phone_number_id: activeChannel?.phone_number_id ?? conversation?.phone_number_id,
+        department_id: activeChannel?.department_id ?? (conversation as any)?.department_id,
+      }),
+    [departments, activeChannel, conversation]
+  );
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
@@ -741,7 +755,7 @@ export function MessageThread({
           onUpdateMessage(tempId, { status: "failed" });
           // The upload never reached the recipient — GC the orphaned
           // object rather than leaving it in the public bucket forever.
-          void deleteAccountMedia(CHAT_MEDIA_BUCKET, payload.path).catch(() => {});
+          void deleteAccountMedia(CHAT_MEDIA_BUCKET, payload.path).catch(() => { });
           return;
         }
 
@@ -751,7 +765,7 @@ export function MessageThread({
         const reason = err instanceof Error ? err.message : t("networkError");
         toast.error(t("sendFailed", { reason }));
         onUpdateMessage(tempId, { status: "failed" });
-        void deleteAccountMedia(CHAT_MEDIA_BUCKET, payload.path).catch(() => {});
+        void deleteAccountMedia(CHAT_MEDIA_BUCKET, payload.path).catch(() => { });
       }
     },
     [conversation, onNewMessage, onUpdateMessage, t],
@@ -1086,13 +1100,27 @@ export function MessageThread({
                 {contactHandle(contact)}
               </p>
               {conversation.channel_type !== "instagram" && (
-                <span
-                  title={`Received on: ${channelLabel}`}
-                  className="inline-flex items-center gap-1 rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400"
-                >
-                  <Phone className="h-2.5 w-2.5 shrink-0" />
-                  Received on: {channelLabel}
-                </span>
+                <>
+                  <span
+                    title={`Received on: ${channelLabel}`}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400"
+                  >
+                    <Phone className="h-2.5 w-2.5 shrink-0" />
+                    Received on: {channelLabel}
+                  </span>
+                  {activeChannelDept && (
+                    <span
+                      title={`Department: ${activeChannelDept.name}`}
+                      className="inline-flex items-center gap-1 rounded bg-muted/80 border border-border/80 px-1.5 py-0.5 text-[10px] font-medium text-foreground"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: activeChannelDept.color }}
+                      />
+                      {activeChannelDept.name}
+                    </span>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1163,11 +1191,11 @@ export function MessageThread({
           {/* Status dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                  currentStatus?.color ?? "text-muted-foreground"
-                )}>
-                {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
-                <ChevronDown className="h-3 w-3" />
+              "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+              currentStatus?.color ?? "text-muted-foreground"
+            )}>
+              {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
+              <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
@@ -1295,12 +1323,12 @@ export function MessageThread({
                       : null;
                     const reply = parent
                       ? {
-                          authorLabel:
-                            parent.sender_type === "agent" || parent.sender_type === "bot"
-                              ? t("me") 
-                              : contact?.name || contact?.phone || t("unknown"),
-                          preview: buildReplyPreview(parent, tQuote),
-                        }
+                        authorLabel:
+                          parent.sender_type === "agent" || parent.sender_type === "bot"
+                            ? t("me")
+                            : contact?.name || contact?.phone || t("unknown"),
+                        preview: buildReplyPreview(parent, tQuote),
+                      }
                       : null;
                     const msgReactions = reactionsByMessageId.get(msg.id);
                     // Toggle is computed at the call site — no extra hook.

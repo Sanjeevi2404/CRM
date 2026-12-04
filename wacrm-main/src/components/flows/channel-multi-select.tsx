@@ -1,11 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { Check, ChevronDown, Globe, Phone, X } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ChevronDown, Globe, Phone } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useDepartment } from "@/contexts/department-context";
+import {
+  filterChannelsByDepartment,
+  findDepartmentForChannel,
+} from "@/lib/inbox/conversations";
 
 export interface ChannelItem {
   id: string;
@@ -21,6 +26,7 @@ interface ChannelMultiSelectProps {
   onChange: (ids: string[]) => void;
   className?: string;
   placeholder?: string;
+  departmentIdOverride?: string | null;
 }
 
 export function getCleanChannelName(name: string, phone?: string | null): string {
@@ -45,22 +51,35 @@ export function ChannelMultiSelect({
   onChange,
   className,
   placeholder = "All Numbers (Global)",
+  departmentIdOverride,
 }: ChannelMultiSelectProps) {
   const [open, setOpen] = useState(false);
+  const { departments, activeDepartmentId } = useDepartment();
+  const effectiveDeptId = departmentIdOverride ?? activeDepartmentId;
 
-  const isGlobal = selectedIds.length === 0;
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, effectiveDeptId),
+    [channels, departments, effectiveDeptId]
+  );
+
+  const visibleSelectedIds = useMemo(() => {
+    const allowed = new Set(scopedChannels.map((c) => c.id));
+    return selectedIds.filter((id) => allowed.has(id));
+  }, [selectedIds, scopedChannels]);
+
+  const isGlobal = visibleSelectedIds.length === 0;
 
   function toggleChannel(id: string) {
-    if (selectedIds.includes(id)) {
-      const next = selectedIds.filter((item) => item !== id);
+    if (visibleSelectedIds.includes(id)) {
+      const next = visibleSelectedIds.filter((item) => item !== id);
       onChange(next);
     } else {
-      onChange([...selectedIds, id]);
+      onChange([...visibleSelectedIds, id]);
     }
   }
 
   function handleSelectAll() {
-    onChange(channels.map((c) => c.id));
+    onChange(scopedChannels.map((c) => c.id));
   }
 
   function handleClearToGlobal() {
@@ -69,19 +88,17 @@ export function ChannelMultiSelect({
 
   // Label text for button trigger
   let triggerLabel = placeholder;
-  let isMulti = false;
 
-  if (selectedIds.length === 1) {
-    const single = channels.find((c) => c.id === selectedIds[0]);
+  if (visibleSelectedIds.length === 1) {
+    const single = scopedChannels.find((c) => c.id === visibleSelectedIds[0]);
     if (single) {
       triggerLabel = formatChannelLabel(
         single.channel_name,
         single.display_phone_number || single.phone_number_id
       );
     }
-  } else if (selectedIds.length > 1) {
-    isMulti = true;
-    triggerLabel = `${selectedIds.length} Numbers Selected`;
+  } else if (visibleSelectedIds.length > 1) {
+    triggerLabel = `${visibleSelectedIds.length} Numbers Selected`;
   }
 
   return (
@@ -114,7 +131,7 @@ export function ChannelMultiSelect({
           <span className="text-[11px] text-muted-foreground">
             {isGlobal
               ? "Runs on all numbers"
-              : `${selectedIds.length} of ${channels.length} selected`}
+              : `${visibleSelectedIds.length} of ${scopedChannels.length} selected`}
           </span>
         </div>
 
@@ -148,7 +165,7 @@ export function ChannelMultiSelect({
           <span className="text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
             Select Specific Numbers
           </span>
-          {channels.length > 1 && (
+          {scopedChannels.length > 1 && (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -171,8 +188,9 @@ export function ChannelMultiSelect({
 
         {/* List of Numbers with checkboxes */}
         <div className="max-h-56 overflow-y-auto space-y-1 pr-1">
-          {channels.map((ch) => {
-            const isChecked = selectedIds.includes(ch.id);
+          {scopedChannels.map((ch) => {
+            const isChecked = visibleSelectedIds.includes(ch.id);
+            const dept = findDepartmentForChannel(departments, ch);
             return (
               <div
                 key={ch.id}
@@ -191,9 +209,20 @@ export function ChannelMultiSelect({
                 />
                 <Phone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                 <div className="flex flex-col min-w-0 flex-1">
-                  <span className="truncate text-foreground font-medium">
-                    {getCleanChannelName(ch.channel_name, ch.display_phone_number || ch.phone_number_id)}
-                  </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-foreground font-medium">
+                      {getCleanChannelName(ch.channel_name, ch.display_phone_number || ch.phone_number_id)}
+                    </span>
+                    {dept && (
+                      <span className="shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.2 text-[9px] font-medium bg-muted/80 text-muted-foreground border border-border/70">
+                        <span
+                          className="h-1.5 w-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: dept.color }}
+                        />
+                        <span className="truncate max-w-[72px]">{dept.name}</span>
+                      </span>
+                    )}
+                  </div>
                   <span className="text-[10px] text-muted-foreground truncate">
                     {ch.display_phone_number || ch.phone_number_id}
                   </span>
@@ -203,10 +232,10 @@ export function ChannelMultiSelect({
           })}
         </div>
 
-        {selectedIds.length > 0 && (
+        {visibleSelectedIds.length > 0 && (
           <div className="mt-3 pt-2 border-t border-border flex items-center justify-between">
             <span className="text-[11px] text-muted-foreground">
-              Selected: <strong className="text-foreground">{selectedIds.length}</strong>
+              Selected: <strong className="text-foreground">{visibleSelectedIds.length}</strong>
             </span>
             <Button
               size="sm"
