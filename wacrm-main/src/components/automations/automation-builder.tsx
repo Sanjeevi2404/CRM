@@ -4,12 +4,14 @@ import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react"
 import { useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { useDepartment } from "@/contexts/department-context"
+import { filterChannelsByDepartment } from "@/lib/inbox/conversations"
 import { ChannelMultiSelect, type ChannelItem } from "@/components/flows/channel-multi-select"
 import { toast } from "sonner"
 import {
@@ -271,13 +273,25 @@ function useResources(): AutomationResources {
   return useContext(ResourcesContext)
 }
 
-function ResourcesProvider({ children }: { children: ReactNode }) {
+function ResourcesProvider({
+  children,
+  allowedWabaIds,
+}: {
+  children: ReactNode
+  allowedWabaIds?: string[] | null
+}) {
   const [tags, setTags] = useState<TagRecord[]>([])
   const [members, setMembers] = useState<AccountMember[]>([])
-  const [templates, setTemplates] = useState<MessageTemplate[]>([])
+  const [rawTemplates, setRawTemplates] = useState<MessageTemplate[]>([])
   const [customFields, setCustomFields] = useState<CustomField[]>([])
   const [pipelines, setPipelines] = useState<PipelineOption[]>([])
   const [stages, setStages] = useState<PipelineStageOption[]>([])
+
+  const templates = useMemo(() => {
+    if (!allowedWabaIds || allowedWabaIds.length === 0) return rawTemplates
+    const allowed = new Set(allowedWabaIds)
+    return rawTemplates.filter((tmpl) => !tmpl.waba_id || allowed.has(tmpl.waba_id))
+  }, [rawTemplates, allowedWabaIds])
 
   useEffect(() => {
     let cancelled = false
@@ -305,7 +319,7 @@ function ResourcesProvider({ children }: { children: ReactNode }) {
         ])
       if (cancelled) return
       setTags((tagsRes.data as TagRecord[] | null) ?? [])
-      setTemplates((templatesRes.data as MessageTemplate[] | null) ?? [])
+      setRawTemplates((templatesRes.data as MessageTemplate[] | null) ?? [])
       setCustomFields((customFieldsRes.data as CustomField[] | null) ?? [])
       setPipelines((pipelinesRes.data as PipelineOption[] | null) ?? [])
       setStages((stagesRes.data as PipelineStageOption[] | null) ?? [])
@@ -662,10 +676,25 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
   const t = useTranslations("Automations.builder")
   const isEditing = !!initial.id
   const [state, setState] = useState<BuilderInitial>(initial)
-  const { activeDepartmentId, activeDepartment } = useDepartment()
+  const { departments, activeDepartmentId, activeDepartment } = useDepartment()
   const [channels, setChannels] = useState<ChannelItem[]>([])
   const [saving, setSaving] = useState(false)
   const [expandedId, setExpandedId] = useState<string | null>(null)
+
+  const allowedWabaIds = useMemo(() => {
+    const selectedIds = state.channel_ids?.length
+      ? state.channel_ids
+      : state.channel_id
+        ? [state.channel_id]
+        : []
+    const targetChannels =
+      selectedIds.length > 0
+        ? channels.filter((c) => selectedIds.includes(c.id))
+        : filterChannelsByDepartment(channels, departments, activeDepartmentId)
+    return Array.from(
+      new Set(targetChannels.map((c) => c.waba_id).filter((w): w is string => Boolean(w)))
+    )
+  }, [channels, departments, activeDepartmentId, state.channel_ids, state.channel_id])
 
   useEffect(() => {
     let cancelled = false
@@ -835,7 +864,7 @@ export function AutomationBuilder({ initial }: { initial: BuilderInitial }) {
       <div className="relative flex-1 overflow-y-auto">
         <div className="absolute inset-0 bg-[radial-gradient(circle,var(--border)_1px,transparent_1px)] [background-size:20px_20px] pointer-events-none" />
         <div className="relative mx-auto flex max-w-2xl flex-col items-center gap-0 px-4 py-10">
-          <ResourcesProvider>
+          <ResourcesProvider allowedWabaIds={allowedWabaIds}>
             <TriggerCard
               type={state.trigger_type}
               config={state.trigger_config}

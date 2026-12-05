@@ -167,10 +167,17 @@ export function Header({ onOpenSidebar }: HeaderProps) {
                       </span>
                     ) : null}
                   </div>
-                  {dept.channels?.[0] && (
-                    <span className="text-[10px] text-muted-foreground pl-4 font-mono truncate max-w-full">
-                      {dept.channels[0].display_phone_number || dept.channels[0].channel_name}
-                    </span>
+                  {dept.channels && dept.channels.length > 0 && (
+                    <div className="flex flex-col gap-0.5 pl-4 w-full">
+                      {dept.channels.map((ch) => (
+                        <span
+                          key={ch.id}
+                          className="text-[10px] text-muted-foreground font-mono truncate max-w-full"
+                        >
+                          {ch.display_phone_number || ch.channel_name}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </DropdownMenuItem>
               ))}
@@ -228,7 +235,7 @@ export function Header({ onOpenSidebar }: HeaderProps) {
             <DropdownMenuItem
               render={
                 <Link
-                  href="/settings?tab=whatsapp"
+                  href="/settings"
                   className="text-popover-foreground focus:bg-accent focus:text-accent-foreground"
                 />
               }

@@ -34,6 +34,8 @@ interface TemplatePickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSelect: (template: MessageTemplate, values: TemplateSendValues) => void;
+  wabaId?: string | null;
+  channelLabel?: string | null;
 }
 
 function renderBodyPreview(body: string, params: string[]): string {
@@ -78,6 +80,8 @@ export function TemplatePicker({
   open,
   onOpenChange,
   onSelect,
+  wabaId,
+  channelLabel,
 }: TemplatePickerProps) {
   const t = useTranslations("Inbox.templatePicker");
 
@@ -111,11 +115,16 @@ export function TemplatePicker({
       // user_id. Templates are account-owned, so filtering on the caller's
       // user_id hid templates that a teammate created — leaving them unable
       // to send approved templates in a shared account.
-      const { data, error } = await supabase
+      let query = supabase
         .from("message_templates")
         .select("*")
         .eq("status", "APPROVED")
-        .order("created_at", { ascending: false });
+
+      if (wabaId) {
+        query = query.eq("waba_id", wabaId);
+      }
+
+      const { data, error } = await query.order("created_at", { ascending: false });
 
       if (cancelled) return;
       if (error) {
@@ -130,7 +139,7 @@ export function TemplatePicker({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, wabaId]);
 
   function resetSelection() {
     setSelected(null);
@@ -198,7 +207,9 @@ export function TemplatePicker({
           <DialogDescription className="text-muted-foreground">
             {selected
               ? t("fillPlaceholders")
-              : t("pickTemplate")}
+              : channelLabel
+                ? `${t("pickTemplate")} (${channelLabel})`
+                : t("pickTemplate")}
           </DialogDescription>
         </DialogHeader>
 

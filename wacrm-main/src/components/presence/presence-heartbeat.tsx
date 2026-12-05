@@ -19,6 +19,8 @@ import { HEARTBEAT_MS, IDLE_AFTER_MS, type StoredPresence } from "@/lib/presence
  * offline). When the tab closes the beats simply stop and viewers derive
  * 'offline' from staleness — no unreliable unload write needed.
  */
+const VISIBLE_TAB_KEY = "wacrm_presence_visible_at";
+
 export function PresenceHeartbeat() {
   const { accountId } = useAuth();
 
@@ -36,15 +38,29 @@ export function PresenceHeartbeat() {
     const supabase = createClient();
     let cancelled = false;
     let lastBeatAt = 0;
+    let lastReportedStatus: StoredPresence | null = null;
     lastActivityRef.current = Date.now();
 
-    const markActive = () => {
-      lastActivityRef.current = Date.now();
+    const recordVisibleActive = (now: number) => {
+      try {
+        localStorage.setItem(VISIBLE_TAB_KEY, String(now));
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
     };
 
-    const currentStatus = (): StoredPresence => {
+    const hasOtherActiveVisibleTab = (now: number): boolean => {
+      try {
+        const raw = Number(localStorage.getItem(VISIBLE_TAB_KEY) || 0);
+        return Number.isFinite(raw) && now - raw < HEARTBEAT_MS + 15_000;
+      } catch {
+        return false;
+      }
+    };
+
+    const currentStatus = (now = Date.now()): StoredPresence => {
       if (typeof document !== "undefined" && document.hidden) return "away";
-      if (Date.now() - lastActivityRef.current > IDLE_AFTER_MS) return "away";
+      if (now - lastActivityRef.current > IDLE_AFTER_MS) return "away";
       return "online";
     };
 
@@ -55,10 +71,25 @@ export function PresenceHeartbeat() {
       // in the same frame. The 30s interval is never affected.
       const t = Date.now();
       if (t - lastBeatAt < 1_000) return;
+
+      const status = currentStatus(t);
+      if (status === "online") {
+        recordVisibleActive(t);
+      } else if (
+        typeof document !== "undefined" &&
+        document.hidden &&
+        hasOtherActiveVisibleTab(t)
+      ) {
+        // Another open CRM tab is currently visible and active — don't
+        // overwrite its 'online' presence with 'away' from this background tab.
+        return;
+      }
+
       lastBeatAt = t;
+      lastReportedStatus = status;
       try {
         const { error } = await supabase.rpc("touch_presence", {
-          p_status: currentStatus(),
+          p_status: status,
         });
         if (error && !cancelled) {
           // Non-fatal: presence is best-effort. Use warn so dev overlay doesn't block UI.
@@ -66,6 +97,17 @@ export function PresenceHeartbeat() {
         }
       } catch {
         // Non-fatal network drop or aborted fetch
+      }
+    };
+
+    const markActive = () => {
+      const now = Date.now();
+      lastActivityRef.current = now;
+      if (typeof document !== "undefined" && !document.hidden) {
+        recordVisibleActive(now);
+        if (lastReportedStatus === "away") {
+          void beat();
+        }
       }
     };
 

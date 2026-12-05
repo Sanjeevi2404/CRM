@@ -23,6 +23,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Zap,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { WhatsAppWorkspaceSettings } from "@/components/channels/whatsapp-workspace-settings";
 import { toast } from "sonner";
 
 interface ChannelItem {
@@ -72,6 +74,11 @@ export default function WhatsAppChannelsPage() {
   const [loading, setLoading] = useState(true);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [qrModalChannel, setQrModalChannel] = useState<ChannelItem | null>(null);
+  const [tokenModalChannel, setTokenModalChannel] = useState<ChannelItem | null>(null);
+  const [newChannelToken, setNewChannelToken] = useState("");
+  const [savingToken, setSavingToken] = useState(false);
+  const [testingChannelId, setTestingChannelId] = useState<string | null>(null);
+  const [configRefreshSignal, setConfigRefreshSignal] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedWabaId, setCopiedWabaId] = useState<string | null>(null);
 
@@ -96,6 +103,7 @@ export default function WhatsAppChannelsPage() {
       if (res.ok) {
         const data = await res.json();
         setChannels(data.channels || []);
+        setConfigRefreshSignal((n) => n + 1);
       } else {
         toast.error("Failed to load WhatsApp numbers");
       }
@@ -330,6 +338,70 @@ export default function WhatsAppChannelsPage() {
     }
   };
 
+  // Test Meta API connection for a single channel
+  const handleTestChannel = async (ch: ChannelItem) => {
+    setTestingChannelId(ch.id);
+    const toastId = `test-channel-${ch.id}`;
+    toast.loading(`Testing ${ch.display_phone_number}...`, { id: toastId });
+    try {
+      const res = await fetch(`/api/channels/whatsapp/${ch.id}/test`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (res.ok && data.connected) {
+        const subNote =
+          data.waba_subscribed === false
+            ? " (Warning: WABA not subscribed to app webhooks)"
+            : "";
+        toast.success(
+          `Connected: ${data.verified_name || ch.display_phone_number}${subNote}`,
+          { id: toastId }
+        );
+      } else {
+        toast.error(data.error || "Connection test failed", {
+          id: toastId,
+          duration: 8000,
+        });
+      }
+      fetchChannels();
+    } catch {
+      toast.error("Network error testing connection", { id: toastId });
+    } finally {
+      setTestingChannelId(null);
+    }
+  };
+
+  // Update Access Token for an existing channel
+  const handleSaveChannelToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tokenModalChannel) return;
+    const trimmed = newChannelToken.trim();
+    if (!trimmed) {
+      toast.error("Please enter a valid Meta Permanent Access Token.");
+      return;
+    }
+    setSavingToken(true);
+    try {
+      const res = await fetch(`/api/channels/whatsapp/${tokenModalChannel.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ access_token: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to verify and update access token");
+      }
+      toast.success("Access token verified and updated");
+      setNewChannelToken("");
+      setTokenModalChannel(null);
+      fetchChannels();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update access token");
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
   return (
     <div className="mx-auto max-w-5xl space-y-8 p-4 sm:p-6 lg:p-8">
       {/* Back button & Header */}
@@ -414,11 +486,11 @@ export default function WhatsAppChannelsPage() {
                   className="flex flex-col gap-4 p-4 transition-colors hover:bg-muted/20 sm:flex-row sm:items-center sm:justify-between sm:p-6"
                 >
                   {/* Left: Icon & Name */}
-                  <div className="flex items-start gap-4">
+                  <div className="flex min-w-0 flex-1 items-start gap-4">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                       <Phone className="h-5 w-5" />
                     </div>
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-foreground">
                           {ch.verified_name || ch.channel_name}
@@ -457,7 +529,7 @@ export default function WhatsAppChannelsPage() {
                   </div>
 
                   {/* Right: Metadata & Actions */}
-                  <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                  <div className="flex flex-wrap items-center gap-4 sm:flex-nowrap sm:shrink-0 sm:gap-5">
                     {/* Status */}
                     <div className="text-left sm:text-right">
                       <span className="block text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -519,7 +591,7 @@ export default function WhatsAppChannelsPage() {
                       <DropdownMenuTrigger className="inline-flex items-center justify-center h-8 w-8 rounded-md hover:bg-muted text-muted-foreground transition-colors">
                         <MoreVertical className="h-4 w-4" />
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
+                      <DropdownMenuContent align="end" className="w-52 whitespace-nowrap">
                         {!ch.is_default && (
                           <DropdownMenuItem
                             onClick={() => handleSetDefault(ch.id)}
@@ -528,6 +600,23 @@ export default function WhatsAppChannelsPage() {
                             <Star className="h-4 w-4 text-amber-400" /> Make Default
                           </DropdownMenuItem>
                         )}
+                        <DropdownMenuItem
+                          onClick={() => handleTestChannel(ch)}
+                          disabled={testingChannelId === ch.id}
+                          className="gap-2 cursor-pointer"
+                        >
+                          <Zap className="h-4 w-4 text-amber-400" />
+                          {testingChannelId === ch.id ? "Testing..." : "Test Connection"}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setTokenModalChannel(ch);
+                            setNewChannelToken("");
+                          }}
+                          className="gap-2 cursor-pointer"
+                        >
+                          <Key className="h-4 w-4 text-emerald-400" /> Update Access Token
+                        </DropdownMenuItem>
                         <DropdownMenuItem
                           onClick={() => { window.location.href = '/inbox' }}
                           className="gap-2 cursor-pointer"
@@ -551,6 +640,9 @@ export default function WhatsAppChannelsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Workspace Webhook, Media & Setup Guide (unified from Settings) */}
+      <WhatsAppWorkspaceSettings refreshSignal={configRefreshSignal} />
 
       {/* Connect WhatsApp Modal */}
       <Dialog open={connectModalOpen} onOpenChange={setConnectModalOpen}>
@@ -624,7 +716,7 @@ export default function WhatsAppChannelsPage() {
                       name="meta_phone_number_id"
                       autoComplete="off"
                       data-lpignore="true"
-                      placeholder="e.g. 1430468810146368"
+                      placeholder="Enter Phone Number ID"
                       value={phoneNumberId}
                       onChange={(e) => setPhoneNumberId(e.target.value)}
                       required
@@ -644,7 +736,7 @@ export default function WhatsAppChannelsPage() {
                       name="meta_waba_id"
                       autoComplete="off"
                       data-lpignore="true"
-                      placeholder="e.g. 1130094566101009"
+                      placeholder="Enter WABA ID"
                       value={wabaId}
                       onChange={(e) => setWabaId(e.target.value)}
                       required
@@ -846,6 +938,87 @@ NEXT_PUBLIC_META_CONFIG_ID=your_meta_config_id
                 Close
               </Button>
             </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Update Channel Access Token Modal */}
+      {tokenModalChannel && (
+        <Dialog
+          open={!!tokenModalChannel}
+          onOpenChange={(open) => {
+            if (!open) {
+              setTokenModalChannel(null);
+              setNewChannelToken("");
+            }
+          }}
+        >
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <div className="flex items-center gap-2 text-emerald-400">
+                <Key className="h-5 w-5" />
+                <DialogTitle>Update Access Token</DialogTitle>
+              </div>
+              <DialogDescription className="text-xs">
+                Refresh the Meta Cloud API token for{" "}
+                <span className="font-medium text-foreground">
+                  {tokenModalChannel.verified_name || tokenModalChannel.channel_name}
+                </span>{" "}
+                ({tokenModalChannel.display_phone_number}).
+              </DialogDescription>
+            </DialogHeader>
+
+            <form onSubmit={handleSaveChannelToken} className="space-y-4">
+              <div>
+                <Label htmlFor="updateChannelToken" className="text-xs">
+                  New Permanent Access Token <span className="text-rose-500">*</span>
+                </Label>
+                <Input
+                  id="updateChannelToken"
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder="EAA..."
+                  value={newChannelToken}
+                  onChange={(e) => setNewChannelToken(e.target.value)}
+                  className="mt-1 h-9 font-mono text-xs"
+                />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  We will verify this token against Meta before saving.
+                </p>
+              </div>
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setTokenModalChannel(null);
+                    setNewChannelToken("");
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingToken || !newChannelToken.trim()}
+                  className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white"
+                >
+                  {savingToken ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Verifying...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Verify & Save Token
+                    </>
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
           </DialogContent>
         </Dialog>
       )}

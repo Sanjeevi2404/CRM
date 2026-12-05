@@ -12,7 +12,17 @@ import {
   Pencil,
   RotateCcw,
   Upload,
+  Phone,
 } from 'lucide-react';
+import { useDepartment } from '@/contexts/department-context';
+import {
+  filterChannelsByDepartment,
+  findDepartmentForChannel,
+} from '@/lib/inbox/conversations';
+import {
+  formatChannelLabel,
+  type ChannelItem,
+} from '@/components/flows/channel-multi-select';
 import { createClient } from '@/lib/supabase/client';
 import {
   uploadAccountMedia,
@@ -136,9 +146,13 @@ export function TemplateManager() {
     t.has(`categoryLabels.${category}`) ? t(`categoryLabels.${category}`) : category;
   const supabase = createClient();
   const { user, loading: authLoading } = useAuth();
+  const { departments, activeDepartmentId } = useDepartment();
 
   const [loading, setLoading] = useState(true);
-  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [allTemplates, setAllTemplates] = useState<MessageTemplate[]>([]);
+  const [channels, setChannels] = useState<(ChannelItem & { is_default?: boolean })[]>([]);
+  const [channelsLoaded, setChannelsLoaded] = useState(false);
+  const [selectedChannelId, setSelectedChannelId] = useState<string>('');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -186,26 +200,71 @@ export function TemplateManager() {
     });
   }, [bodyVarCount]);
 
+  const scopedChannels = useMemo(
+    () => filterChannelsByDepartment(channels, departments, activeDepartmentId),
+    [channels, departments, activeDepartmentId],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/channels/whatsapp')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && Array.isArray(data?.channels)) {
+          setChannels(data.channels);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setChannelsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (scopedChannels.length === 0) {
+      if (selectedChannelId) setSelectedChannelId('');
+      return;
+    }
+    if (!scopedChannels.some((c) => c.id === selectedChannelId)) {
+      const def = scopedChannels.find((c) => c.is_default) || scopedChannels[0];
+      if (def) setSelectedChannelId(def.id);
+    }
+  }, [scopedChannels, selectedChannelId]);
+
+  const selectedChannel = useMemo(
+    () => scopedChannels.find((c) => c.id === selectedChannelId) ?? null,
+    [scopedChannels, selectedChannelId],
+  );
+  const selectedWabaId = selectedChannel?.waba_id ?? null;
+
+  const templates = useMemo(() => {
+    if (channels.length > 0 && scopedChannels.length === 0) return [];
+    if (!selectedWabaId) return allTemplates;
+    return allTemplates.filter((tpl) => tpl.waba_id === selectedWabaId);
+  }, [allTemplates, channels.length, scopedChannels.length, selectedWabaId]);
+
   useEffect(() => {
     if (authLoading) return;
     if (!user) {
       setLoading(false);
       return;
     }
-    fetchTemplates(user.id);
+    fetchTemplates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authLoading, user?.id]);
 
-  async function fetchTemplates(userId: string) {
+  async function fetchTemplates() {
     try {
       setLoading(true);
       const { data, error } = await supabase
         .from('message_templates')
         .select('*')
-        .eq('user_id', userId)
         .order('created_at', { ascending: false });
       if (error) throw error;
-      setTemplates(data || []);
+      setAllTemplates(data || []);
     } catch (err) {
       console.error('Failed to fetch templates:', err);
       toast.error(t('toastLoadFailed'));
@@ -239,6 +298,8 @@ export function TemplateManager() {
       buttons: form.buttons.length > 0 ? form.buttons : undefined,
       sample_values:
         Object.keys(sample_values).length > 0 ? sample_values : undefined,
+      ...(selectedChannelId ? { channel_id: selectedChannelId } : {}),
+      ...(selectedWabaId ? { waba_id: selectedWabaId } : {}),
     };
   }
 
@@ -289,7 +350,7 @@ export function TemplateManager() {
       }
       // Refresh first, then close — re-opening the dialog
       // immediately should not show a stale list.
-      if (user) await fetchTemplates(user.id);
+      if (user) await fetchTemplates();
       toast.success(
         data.dry_run
           ? isEdit
@@ -314,7 +375,15 @@ export function TemplateManager() {
     if (!user) return;
     setSyncing(true);
     try {
-      const res = await fetch('/api/whatsapp/templates/sync', { method: 'POST' });
+      const res = await fetch('/api/whatsapp/templates/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          selectedChannelId
+            ? { channel_id: selectedChannelId, waba_id: selectedWabaId }
+            : {},
+        ),
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data?.error || t('syncFailedHttp', { status: res.status }));
@@ -343,7 +412,7 @@ export function TemplateManager() {
           { duration: 10000 },
         );
       }
-      await fetchTemplates(user.id);
+      await fetchTemplates();
     } catch (err) {
       console.error('Template sync error:', err);
       toast.error(err instanceof Error ? err.message : t('toastSyncError'));
@@ -368,7 +437,7 @@ export function TemplateManager() {
         throw new Error(data?.error || t('deleteFailedHttp', { status: res.status }));
       }
       toast.success(t('toastDeleteSuccess'));
-      setTemplates((prev) => prev.filter((t) => t.id !== target.id));
+      setAllTemplates((prev) => prev.filter((t) => t.id !== target.id));
       setTemplateToDelete(null);
     } catch (err) {
       console.error('Delete error:', err);
@@ -456,7 +525,7 @@ export function TemplateManager() {
     }));
   }
 
-  if (loading) {
+  if (loading || !channelsLoaded || (scopedChannels.length > 0 && !selectedWabaId)) {
     return (
       <div className="flex items-center justify-center py-12">
         <Loader2 className="size-6 animate-spin text-primary" />
@@ -526,7 +595,58 @@ export function TemplateManager() {
         title={t('title')}
         description={t('description')}
         action={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {scopedChannels.length > 0 && (
+              <Select
+                value={selectedChannelId}
+                onValueChange={(v) => v && setSelectedChannelId(v)}
+              >
+                <SelectTrigger className="h-9 min-w-[240px] max-w-[300px] text-xs">
+                  <SelectValue placeholder="Select WhatsApp Number">
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Phone className="size-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {selectedChannel
+                          ? formatChannelLabel(
+                              selectedChannel.channel_name,
+                              selectedChannel.display_phone_number || selectedChannel.phone_number_id,
+                            )
+                          : 'All Numbers'}
+                      </span>
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false} align="start" className="w-auto min-w-[290px]">
+                  {scopedChannels.map((ch) => {
+                    const dept = findDepartmentForChannel(departments, ch);
+                    return (
+                      <SelectItem key={ch.id} value={ch.id} className="whitespace-nowrap">
+                        <span className="flex items-center justify-between gap-2.5 w-full">
+                          <span className="flex items-center gap-2">
+                            <Phone className="size-3.5 text-emerald-400 shrink-0" />
+                            <span>
+                              {formatChannelLabel(
+                                ch.channel_name,
+                                ch.display_phone_number || ch.phone_number_id,
+                              )}
+                            </span>
+                          </span>
+                          {dept && (
+                            <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground border border-border/70 shrink-0">
+                              <span
+                                className="h-1.5 w-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: dept.color }}
+                              />
+                              {dept.name}
+                            </span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            )}
             <Button
               variant="outline"
               onClick={handleSyncFromMeta}

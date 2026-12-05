@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
 import { aiContextMessageLimit } from './defaults'
+import { resolveTimeZone, zonedDayKey } from './usage-days'
 
 interface DbMessage {
   sender_type: 'customer' | 'agent' | 'bot'
@@ -90,6 +91,56 @@ export async function loadCustomerDetails(
     return parts.length > 0 ? parts.join('\n') : undefined
   } catch (err) {
     console.warn('[ai context] loadCustomerDetails failed (continuing):', err)
+    return undefined
+  }
+}
+
+/**
+ * Fetch upcoming non-cancelled appointment slots for the account so the
+ * AI never offers a slot that is already taken. Strictly best-effort.
+ */
+export async function loadUpcomingBookedSlots(
+  db: SupabaseClient,
+  accountId: string,
+  now: Date = new Date(),
+  timeZone?: string,
+): Promise<string | undefined> {
+  try {
+    const tz = resolveTimeZone(
+      timeZone ??
+        process.env.BUSINESS_TIMEZONE ??
+        Intl.DateTimeFormat().resolvedOptions().timeZone,
+    )
+    const todayIso = zonedDayKey(now, tz)
+
+    const { data, error } = await db
+      .from('appointments')
+      .select('appointment_date, appointment_time, appointment_type, status')
+      .eq('account_id', accountId)
+      .gte('appointment_date', todayIso)
+      .neq('status', 'cancelled')
+      .order('appointment_date', { ascending: true })
+      .order('appointment_time', { ascending: true })
+      .limit(15)
+
+    if (error || !data || data.length === 0) return undefined
+
+    const lines = (data as Array<{
+      appointment_date: string | null
+      appointment_time: string | null
+      appointment_type: string | null
+    }>)
+      .filter((r) => r.appointment_date)
+      .map((r) => {
+        const when = r.appointment_time
+          ? `${r.appointment_date} at ${r.appointment_time}`
+          : `${r.appointment_date}`
+        return r.appointment_type ? `- ${when} (${r.appointment_type})` : `- ${when}`
+      })
+
+    return lines.length > 0 ? lines.join('\n') : undefined
+  } catch (err) {
+    console.warn('[ai context] loadUpcomingBookedSlots failed (continuing):', err)
     return undefined
   }
 }

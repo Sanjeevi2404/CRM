@@ -186,6 +186,21 @@ describe('resolveTemplateRow', () => {
     expect(resolved.row).toBeNull();
     expect(resolved.language).toBe('de');
   });
+
+  it('prefers the template row belonging to the requested wabaId when two WABAs share a name', async () => {
+    const resolved = await resolveTemplateRow(
+      dbReturning([
+        row({ id: 'w1', waba_id: 'WABA-1', language: 'en_US', body_text: 'From WABA 1' }),
+        row({ id: 'w2', waba_id: 'WABA-2', language: 'en_US', body_text: 'From WABA 2' }),
+      ]),
+      'acct-1',
+      'hello_world',
+      'en_US',
+      'WABA-2'
+    );
+    expect(resolved.row?.id).toBe('w2');
+    expect(resolved.row?.body_text).toBe('From WABA 2');
+  });
 });
 
 describe('templateContentText', () => {

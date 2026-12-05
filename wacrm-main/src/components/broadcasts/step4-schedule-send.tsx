@@ -15,21 +15,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { ArrowLeft, Send, Loader2, Users, Save, Phone } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import {
   type ChannelItem,
   formatChannelLabel,
 } from '@/components/flows/channel-multi-select';
-import { useDepartment } from '@/contexts/department-context';
-import { findDepartmentForChannel } from '@/lib/inbox/conversations';
 
 interface Step4Props {
   name: string;
@@ -43,7 +34,6 @@ interface Step4Props {
   progress: number;
   channels?: ChannelItem[];
   selectedChannelId?: string;
-  onChannelIdChange?: (id: string) => void;
 }
 
 export function Step4ScheduleSend({
@@ -58,10 +48,8 @@ export function Step4ScheduleSend({
   progress,
   channels = [],
   selectedChannelId = '',
-  onChannelIdChange = () => {},
 }: Step4Props) {
   const t = useTranslations('Broadcasts.wizard');
-  const { departments } = useDepartment();
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
@@ -117,57 +105,6 @@ export function Step4ScheduleSend({
           className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
         />
       </div>
-
-      {/* Sending WhatsApp Number (Single Selection) */}
-      {channels.length > 0 && (
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-foreground">
-            Send From WhatsApp Number
-          </label>
-          <Select
-            value={selectedChannelId}
-            onValueChange={(val) => onChannelIdChange(val ?? '')}
-          >
-            <SelectTrigger className="w-full h-10 bg-muted border-border text-foreground">
-              <SelectValue placeholder="Default Connected Number">
-                <span className="flex items-center gap-2 truncate">
-                  <Phone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span className="truncate">{selectedChannelLabel}</span>
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent className="border-border bg-popover text-popover-foreground">
-              {channels.map((ch) => {
-                const label = formatChannelLabel(
-                  ch.channel_name,
-                  ch.display_phone_number || ch.phone_number_id
-                );
-                const dept = findDepartmentForChannel(departments, ch);
-                return (
-                  <SelectItem key={ch.id} value={ch.id}>
-                    <span className="flex items-center gap-2">
-                      <Phone className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                      <span>{label}</span>
-                      {dept && (
-                        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.2 text-[10px] text-muted-foreground border border-border/70">
-                          <span
-                            className="h-1.5 w-1.5 rounded-full shrink-0"
-                            style={{ backgroundColor: dept.color }}
-                          />
-                          {dept.name}
-                        </span>
-                      )}
-                    </span>
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            Select which connected WhatsApp phone number to send this campaign from.
-          </p>
-        </div>
-      )}
 
       {/* Summary Card */}
       <div className="rounded-xl border border-border bg-card/50 p-4 space-y-3">

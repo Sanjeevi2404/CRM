@@ -352,8 +352,8 @@ export function DepartmentsPanel() {
 
       {/* Create / Edit Modal */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+          <DialogHeader className="shrink-0">
             <DialogTitle>
               {editingDept ? 'Edit Department' : 'Create Department'}
             </DialogTitle>
@@ -362,142 +362,148 @@ export function DepartmentsPanel() {
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleSave} className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="dept-name">Department Name</Label>
-              <Input
-                id="dept-name"
-                placeholder="e.g. Sales, Customer Support, Billing"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
-            </div>
+          <form onSubmit={handleSave} className="flex flex-col min-h-0 flex-1">
+            <div className="flex-1 overflow-y-auto space-y-4 py-2 pr-1">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="dept-name">Department Name</Label>
+                  <Input
+                    id="dept-name"
+                    placeholder="e.g. Sales, Customer Support, Billing"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    required
+                  />
+                </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="dept-desc">Description (Optional)</Label>
-              <Textarea
-                id="dept-desc"
-                placeholder="Brief purpose of this department..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                rows={2}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Theme Color</Label>
-              <div className="flex items-center gap-2 pt-1">
-                {PRESET_COLORS.map((c) => (
-                  <button
-                    key={c.value}
-                    type="button"
-                    onClick={() => setColor(c.value)}
-                    className="relative flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110 focus:outline-none"
-                    style={{ backgroundColor: c.value }}
-                    title={c.name}
-                  >
-                    {color === c.value && (
-                      <Check className="h-4 w-4 text-white drop-shadow" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              <Label>Link WhatsApp Phone Numbers</Label>
-              <div className="rounded-lg border border-border p-2 space-y-1 max-h-40 overflow-y-auto">
-                {availableChannels.length === 0 ? (
-                  <p className="text-xs text-muted-foreground p-2 text-center">
-                    No WhatsApp numbers connected. Connect one under Settings → WhatsApp.
-                  </p>
-                ) : (
-                  availableChannels.map((ch) => {
-                    const isSelected = selectedChannelIds.includes(ch.id);
-                    return (
+                <div className="space-y-1.5">
+                  <Label>Theme Color</Label>
+                  <div className="flex items-center gap-2 pt-1.5">
+                    {PRESET_COLORS.map((c) => (
                       <button
-                        key={ch.id}
+                        key={c.value}
                         type="button"
-                        onClick={() => toggleChannel(ch.id)}
-                        className={`flex w-full items-center justify-between rounded p-2 text-left text-xs transition-colors ${isSelected
-                          ? 'bg-primary/10 text-foreground font-medium'
-                          : 'hover:bg-muted text-muted-foreground'
-                          }`}
+                        onClick={() => setColor(c.value)}
+                        className="relative flex h-7 w-7 items-center justify-center rounded-full transition-transform hover:scale-110 focus:outline-none"
+                        style={{ backgroundColor: c.value }}
+                        title={c.name}
                       >
-                        <div className="flex items-center gap-2 truncate">
-                          <div
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${isSelected
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-muted-foreground/40'
-                              }`}
-                          >
-                            {isSelected && <Check className="h-3 w-3" />}
-                          </div>
-                          <span className="truncate">{ch.channel_name}</span>
-                        </div>
-                        <span className="text-[10px] font-mono shrink-0">
-                          {ch.display_phone_number || ch.phone_number_id}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-1.5 pt-1">
-              <Label>Link Pipelines</Label>
-              <div className="rounded-lg border border-border p-2 space-y-1 max-h-36 overflow-y-auto">
-                {availablePipelines.length === 0 ? (
-                  <p className="text-xs text-muted-foreground p-2 text-center">
-                    No pipelines found yet. Create a pipeline first under Pipelines.
-                  </p>
-                ) : (
-                  availablePipelines.map((pip) => {
-                    const isSelected = selectedPipelineIds.includes(pip.id);
-                    const otherDept =
-                      pip.department_id && pip.department_id !== editingDept?.id
-                        ? departments.find((d) => d.id === pip.department_id)
-                        : null;
-                    return (
-                      <button
-                        key={pip.id}
-                        type="button"
-                        onClick={() => togglePipeline(pip.id)}
-                        className={`flex w-full items-center justify-between rounded p-2 text-left text-xs transition-colors ${isSelected
-                          ? 'bg-primary/10 text-foreground font-medium'
-                          : 'hover:bg-muted text-muted-foreground'
-                          }`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <div
-                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${isSelected
-                              ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-muted-foreground/40'
-                              }`}
-                          >
-                            {isSelected && <Check className="h-3 w-3" />}
-                          </div>
-                          <GitBranch className="h-3.5 w-3.5 text-primary shrink-0" />
-                          <span className="truncate">{pip.name}</span>
-                        </div>
-                        {otherDept && (
-                          <span className="text-[10px] text-amber-400 shrink-0">
-                            Assigned: {otherDept.name}
-                          </span>
+                        {color === c.value && (
+                          <Check className="h-4 w-4 text-white drop-shadow" />
                         )}
                       </button>
-                    );
-                  })
-                )}
+                    ))}
+                  </div>
+                </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                Each department uses its own dedicated pipeline(s).
-              </p>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="dept-desc">Description (Optional)</Label>
+                <Textarea
+                  id="dept-desc"
+                  placeholder="Brief purpose of this department..."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  rows={2}
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Link WhatsApp Phone Numbers</Label>
+                  <div className="rounded-lg border border-border p-2 space-y-1 max-h-40 overflow-y-auto">
+                    {availableChannels.length === 0 ? (
+                      <p className="text-xs text-muted-foreground p-2 text-center">
+                        No WhatsApp numbers connected. Connect one under Channels → WhatsApp.
+                      </p>
+                    ) : (
+                      availableChannels.map((ch) => {
+                        const isSelected = selectedChannelIds.includes(ch.id);
+                        return (
+                          <button
+                            key={ch.id}
+                            type="button"
+                            onClick={() => toggleChannel(ch.id)}
+                            className={`flex w-full items-center justify-between gap-2 rounded p-2 text-left text-xs transition-colors ${isSelected
+                              ? 'bg-primary/10 text-foreground font-medium'
+                              : 'hover:bg-muted text-muted-foreground'
+                              }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${isSelected
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-muted-foreground/40'
+                                  }`}
+                              >
+                                {isSelected && <Check className="h-3 w-3" />}
+                              </div>
+                              <span className="truncate">{ch.channel_name}</span>
+                            </div>
+                            <span className="text-[10px] font-mono shrink-0">
+                              {ch.display_phone_number || ch.phone_number_id}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Link Pipelines</Label>
+                  <div className="rounded-lg border border-border p-2 space-y-1 max-h-40 overflow-y-auto">
+                    {availablePipelines.length === 0 ? (
+                      <p className="text-xs text-muted-foreground p-2 text-center">
+                        No pipelines found yet. Create a pipeline first under Pipelines.
+                      </p>
+                    ) : (
+                      availablePipelines.map((pip) => {
+                        const isSelected = selectedPipelineIds.includes(pip.id);
+                        const otherDept =
+                          pip.department_id && pip.department_id !== editingDept?.id
+                            ? departments.find((d) => d.id === pip.department_id)
+                            : null;
+                        return (
+                          <button
+                            key={pip.id}
+                            type="button"
+                            onClick={() => togglePipeline(pip.id)}
+                            className={`flex w-full items-center justify-between gap-2 rounded p-2 text-left text-xs transition-colors ${isSelected
+                              ? 'bg-primary/10 text-foreground font-medium'
+                              : 'hover:bg-muted text-muted-foreground'
+                              }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${isSelected
+                                  ? 'border-primary bg-primary text-primary-foreground'
+                                  : 'border-muted-foreground/40'
+                                  }`}
+                              >
+                                {isSelected && <Check className="h-3 w-3" />}
+                              </div>
+                              <GitBranch className="h-3.5 w-3.5 text-primary shrink-0" />
+                              <span className="truncate">{pip.name}</span>
+                            </div>
+                            {otherDept && (
+                              <span className="text-[10px] text-amber-400 shrink-0">
+                                Assigned: {otherDept.name}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Each department uses its own dedicated pipeline(s).
+                  </p>
+                </div>
+              </div>
             </div>
 
-            <DialogFooter className="pt-2">
+            <DialogFooter className="shrink-0 pt-3 border-t border-border/40">
               <Button
                 type="button"
                 variant="outline"

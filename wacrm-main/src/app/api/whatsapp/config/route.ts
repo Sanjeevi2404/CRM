@@ -616,3 +616,90 @@ export async function DELETE() {
     return NextResponse.json({ error: t('common.internalServerError') }, { status: 500 })
   }
 }
+
+/**
+ * PATCH /api/whatsapp/config
+ *
+ * Updates workspace-wide webhook settings (`verify_token`,
+ * `mirror_inbound_media`) on `whatsapp_config` without requiring the
+ * admin to re-submit `access_token` and `phone_number_id`.
+ */
+export async function PATCH(request: Request) {
+  try {
+    const { supabase, accountId, userId } = await requireRole('admin')
+
+    const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
+    if (!limit.success) return rateLimitResponse(limit)
+
+    const body = await request.json().catch(() => null)
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 })
+    }
+
+    const { data: existing, error: fetchError } = await supabase
+      .from('whatsapp_config')
+      .select('id, verify_token, mirror_inbound_media')
+      .eq('account_id', accountId)
+      .maybeSingle()
+
+    if (fetchError) {
+      console.error('Error fetching whatsapp_config for PATCH:', fetchError)
+      return NextResponse.json({ error: t('whatsappConfig.fetchFailed') }, { status: 500 })
+    }
+
+    if (!existing) {
+      return NextResponse.json({ error: t('whatsappConfig.noConfigShort') }, { status: 400 })
+    }
+
+    const updates: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    }
+
+    if (typeof body.verify_token === 'string') {
+      const trimmed = body.verify_token.trim()
+      if (!trimmed) {
+        return NextResponse.json(
+          { error: 'Webhook Verify Token cannot be empty' },
+          { status: 400 },
+        )
+      }
+      updates.verify_token = encrypt(trimmed)
+    }
+
+    if (typeof body.mirror_inbound_media === 'boolean') {
+      updates.mirror_inbound_media = body.mirror_inbound_media
+    }
+
+    if (Object.keys(updates).length === 1) {
+      return NextResponse.json(
+        { error: 'No valid settings fields provided' },
+        { status: 400 },
+      )
+    }
+
+    const { error: updateError } = await supabase
+      .from('whatsapp_config')
+      .update(updates)
+      .eq('account_id', accountId)
+
+    if (updateError) {
+      console.error('Error updating whatsapp_config via PATCH:', updateError)
+      return NextResponse.json({ error: t('whatsappConfig.updateFailed') }, { status: 500 })
+    }
+
+    return NextResponse.json({
+      success: true,
+      has_verify_token: Boolean(updates.verify_token ?? existing.verify_token),
+      mirror_inbound_media:
+        typeof updates.mirror_inbound_media === 'boolean'
+          ? updates.mirror_inbound_media
+          : existing.mirror_inbound_media !== false,
+    })
+  } catch (error) {
+    if (error instanceof UnauthorizedError || error instanceof ForbiddenError) {
+      return toErrorResponse(error)
+    }
+    console.error('Error in WhatsApp config PATCH:', error)
+    return NextResponse.json({ error: t('common.internalServerError') }, { status: 500 })
+  }
+}

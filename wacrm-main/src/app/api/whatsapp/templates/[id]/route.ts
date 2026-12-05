@@ -89,7 +89,7 @@ export async function PATCH(
     // meta_template_id and status — fetch explicitly.
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, status, meta_template_id, language')
+      .select('id, name, status, meta_template_id, language, waba_id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -136,12 +136,25 @@ export async function PATCH(
     }
 
     if (!isDryRun()) {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
-      if (configError || !config) {
+      let config: { waba_id?: string | null; access_token?: string | null } | null = null
+      if (existing.waba_id) {
+        const { data: chRows } = await supabase
+          .from('whatsapp_channels')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .eq('waba_id', existing.waba_id)
+          .limit(1)
+        if (chRows?.[0]) config = chRows[0]
+      }
+      if (!config) {
+        const { data: legacyConfig, error: configError } = await supabase
+          .from('whatsapp_config')
+          .select('*')
+          .eq('account_id', accountId)
+          .single()
+        if (!configError && legacyConfig) config = legacyConfig
+      }
+      if (!config || !config.access_token) {
         return NextResponse.json(
           { error: t('common.whatsappNotConfiguredDot') },
           { status: 400 },
@@ -255,7 +268,7 @@ export async function DELETE(
 
     const { data: existing, error: lookupErr } = await supabase
       .from('message_templates')
-      .select('id, name, meta_template_id')
+      .select('id, name, meta_template_id, waba_id')
       .eq('id', id)
       .eq('account_id', accountId)
       .maybeSingle()
@@ -264,12 +277,25 @@ export async function DELETE(
     }
 
     if (existing.meta_template_id && !isDryRun()) {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
-      if (configError || !config || !config.waba_id) {
+      let config: { waba_id?: string | null; access_token?: string | null } | null = null
+      if (existing.waba_id) {
+        const { data: chRows } = await supabase
+          .from('whatsapp_channels')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .eq('waba_id', existing.waba_id)
+          .limit(1)
+        if (chRows?.[0]) config = chRows[0]
+      }
+      if (!config) {
+        const { data: legacyConfig, error: configError } = await supabase
+          .from('whatsapp_config')
+          .select('*')
+          .eq('account_id', accountId)
+          .single()
+        if (!configError && legacyConfig) config = legacyConfig
+      }
+      if (!config || !config.waba_id || !config.access_token) {
         return NextResponse.json(
           { error: t('templates.notConfiguredDelete') },
           { status: 400 },

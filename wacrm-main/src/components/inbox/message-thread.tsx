@@ -88,6 +88,7 @@ interface WhatsAppChannelInfo {
   id: string;
   channel_name: string;
   phone_number_id: string;
+  waba_id?: string | null;
   display_phone_number?: string | null;
   verified_name?: string | null;
   department_id?: string | null;
@@ -1416,6 +1417,8 @@ export function MessageThread({
         open={templateModalOpen}
         onOpenChange={setTemplateModalOpen}
         onSelect={handleSendTemplate}
+        wabaId={activeChannel?.waba_id ?? null}
+        channelLabel={channelLabel}
       />
 
       {/* Full-size viewer for the thread's images/videos. Renders nothing

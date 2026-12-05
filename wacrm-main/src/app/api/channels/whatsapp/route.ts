@@ -38,11 +38,21 @@ export async function GET() {
       return NextResponse.json({ error: 'Failed to load channels' }, { status: 500 })
     }
 
-    // Query template counts for the account
-    const { count: templateCount } = await supabase
+    // Query template counts per WABA for the account
+    const { data: templateRows } = await supabase
       .from('message_templates')
-      .select('id', { count: 'exact', head: true })
+      .select('id, waba_id, status')
       .eq('account_id', profile.account_id)
+
+    const countByWaba = new Map<string, number>()
+    let fallbackCount = 0
+    for (const row of (templateRows ?? []) as Array<{ waba_id?: string | null; status?: string | null }>) {
+      if (row.waba_id) {
+        countByWaba.set(row.waba_id, (countByWaba.get(row.waba_id) ?? 0) + 1)
+      } else {
+        fallbackCount++
+      }
+    }
 
     // Strip out encrypted access_token before sending to frontend
     const safeChannels = (channels || []).map((ch: any) => ({
@@ -61,7 +71,7 @@ export async function GET() {
       department_id: ch.department_id ?? null,
       connected_at: ch.connected_at,
       created_at: ch.created_at,
-      templates_count: templateCount || 0,
+      templates_count: ch.waba_id ? (countByWaba.get(ch.waba_id) ?? 0) : fallbackCount,
     }))
 
     return NextResponse.json({ channels: safeChannels })

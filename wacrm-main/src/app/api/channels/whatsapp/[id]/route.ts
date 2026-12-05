@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { requireRole } from '@/lib/auth/account'
+import { encrypt } from '@/lib/whatsapp/encryption'
+import { verifyPhoneNumber } from '@/lib/whatsapp/meta-api'
 
 export async function DELETE(
   _request: Request,
@@ -112,14 +114,39 @@ export async function PATCH(
       updates.channel_name = body.channel_name.trim()
     }
 
-    if (body.is_default === true) {
-      // Unset previous defaults
-      await supabase
-        .from('whatsapp_channels')
-        .update({ is_default: false })
-        .eq('account_id', accountId)
+    if (typeof body.access_token === 'string' && body.access_token.trim()) {
+      const rawToken = body.access_token.trim()
+      try {
+        const phoneInfo = await verifyPhoneNumber({
+          phoneNumberId: channel.phone_number_id,
+          accessToken: rawToken,
+        })
+        updates.access_token = encrypt(rawToken)
+        updates.status = 'connected'
+        if (phoneInfo.verified_name) {
+          updates.verified_name = phoneInfo.verified_name
+        }
+        if (phoneInfo.display_phone_number) {
+          updates.display_phone_number = phoneInfo.display_phone_number
+        }
+      } catch (err: any) {
+        return NextResponse.json(
+          { error: err?.message || 'Meta rejected the access token for this Phone Number ID' },
+          { status: 400 },
+        )
+      }
+    }
 
-      updates.is_default = true
+    if (body.is_default === true || (channel.is_default && updates.access_token)) {
+      if (body.is_default === true) {
+        // Unset previous defaults
+        await supabase
+          .from('whatsapp_channels')
+          .update({ is_default: false })
+          .eq('account_id', accountId)
+
+        updates.is_default = true
+      }
 
       // Sync to whatsapp_config
       try {
@@ -130,7 +157,7 @@ export async function PATCH(
               account_id: accountId,
               phone_number_id: channel.phone_number_id,
               waba_id: channel.waba_id,
-              access_token: channel.access_token,
+              access_token: updates.access_token ?? channel.access_token,
               status: 'connected',
               updated_at: new Date().toISOString(),
             },

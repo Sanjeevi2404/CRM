@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useMemo, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
@@ -11,7 +11,6 @@ import { SettingsOverview } from '@/components/settings/settings-overview';
 import { ProfileForm } from '@/components/settings/profile-form';
 import { SecurityPanel } from '@/components/settings/security-panel';
 import { AppearancePanel } from '@/components/settings/appearance-panel';
-import { WhatsAppConfig } from '@/components/settings/whatsapp-config';
 import { DepartmentsPanel } from '@/components/settings/departments-panel';
 import { TemplateManager } from '@/components/settings/template-manager';
 import { InstagramSettings } from '@/components/settings/instagram-settings';
@@ -56,6 +55,12 @@ function SettingsPageInner() {
   const { mode: workspaceMode } = useWorkspaceMode();
   const allowedSections = workspaceMode === 'creator' ? CREATOR_SECTIONS : BUSINESS_SECTIONS;
 
+  useEffect(() => {
+    if (searchParams.get('tab') === 'whatsapp') {
+      router.replace('/channels/whatsapp');
+    }
+  }, [searchParams, router]);
+
   // The URL (`?tab=`) is the single source of truth for the active
   // section — deep-linkable, and it keeps the existing links in the
   // app sidebar/header working. Legacy tab values (tags, custom-fields)
@@ -85,7 +90,6 @@ function SettingsPageInner() {
     profile: <ProfileForm />,
     security: <SecurityPanel />,
     appearance: <AppearancePanel />,
-    whatsapp: <WhatsAppConfig />,
     departments: <DepartmentsPanel />,
     templates: <TemplateManager />,
     instagram: <InstagramSettings />,

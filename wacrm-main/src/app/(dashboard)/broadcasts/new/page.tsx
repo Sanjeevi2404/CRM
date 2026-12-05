@@ -50,6 +50,7 @@ export default function NewBroadcastPage() {
   const [headerMediaUrl, setHeaderMediaUrl] = useState('');
   const [name, setName] = useState('');
   const [channels, setChannels] = useState<ChannelItem[]>([]);
+  const [channelsLoaded, setChannelsLoaded] = useState(false);
   const [selectedChannelId, setSelectedChannelId] = useState<string>('');
 
   useEffect(() => {
@@ -61,7 +62,10 @@ export default function NewBroadcastPage() {
           setChannels(json.channels);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setChannelsLoaded(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -82,6 +86,23 @@ export default function NewBroadcastPage() {
       if (def) setSelectedChannelId(def.id);
     }
   }, [scopedChannels, selectedChannelId]);
+
+  const handleChannelIdChange = (nextChannelId: string) => {
+    setSelectedChannelId(nextChannelId);
+    const nextChannel = scopedChannels.find((c) => c.id === nextChannelId);
+    if (
+      template &&
+      nextChannel?.waba_id &&
+      template.waba_id &&
+      template.waba_id !== nextChannel.waba_id
+    ) {
+      setTemplate(null);
+      if (currentStep > 0) {
+        setCurrentStep(0);
+        toast.info('Selected WhatsApp number changed — please choose a template for this number.');
+      }
+    }
+  };
 
   async function handleSend() {
     if (!template) return;
@@ -246,6 +267,10 @@ export default function NewBroadcastPage() {
               onSelect={setTemplate}
               onNext={() => setCurrentStep(1)}
               onBack={() => router.push('/broadcasts')}
+              channels={scopedChannels}
+              channelsLoaded={channelsLoaded}
+              selectedChannelId={selectedChannelId}
+              onChannelIdChange={handleChannelIdChange}
             />
           )}
           {currentStep === 1 && (
@@ -275,7 +300,6 @@ export default function NewBroadcastPage() {
               audience={audience}
               channels={scopedChannels}
               selectedChannelId={selectedChannelId}
-              onChannelIdChange={setSelectedChannelId}
               onSend={handleSend}
               onSaveDraft={handleSaveDraft}
               onBack={() => setCurrentStep(2)}

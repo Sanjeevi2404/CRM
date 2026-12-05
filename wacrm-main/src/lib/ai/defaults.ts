@@ -1,4 +1,5 @@
 import type { AiProvider } from './types'
+import { resolveTimeZone } from './usage-days'
 
 // ============================================================
 // Tunables + prompt scaffold for the AI reply assistant.
@@ -57,12 +58,45 @@ export function buildSystemPrompt(args: {
   knowledge?: string[]
   /** Contact profile and appointment details known for this customer. */
   customerDetails?: string
+  /** Upcoming booked appointment slots to avoid double-booking. */
+  bookedSlots?: string
+  /** Override current instant (mainly for deterministic tests). */
+  now?: Date
+  /** Override business IANA timezone (defaults to BUSINESS_TIMEZONE or runtime tz). */
+  timeZone?: string
 }): string {
-  const { userPrompt, mode, knowledge, customerDetails } = args
+  const { userPrompt, mode, knowledge, customerDetails, bookedSlots } = args
+  const now = args.now ?? new Date()
+  const rawTz =
+    args.timeZone ??
+    process.env.BUSINESS_TIMEZONE ??
+    Intl.DateTimeFormat().resolvedOptions().timeZone
+  const tz = resolveTimeZone(rawTz)
+  const currentDateIso = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+  const currentDateTime = new Intl.DateTimeFormat('en-US', {
+    timeZone: tz,
+    weekday: 'long',
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZoneName: 'short',
+  }).format(now)
+
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
       'Write the next reply the business should send to the customer.',
+    `Current date and time: ${currentDateTime} (${currentDateIso}, timezone: ${tz}).\n` +
+      'Appointment & scheduling rules: NEVER suggest, offer, or book a date or time slot that is in the past relative to the current date and time above. ' +
+      'If an earlier time slot today has already passed, only offer remaining future slots later today or slots starting from tomorrow or later.',
     'Guidelines: reply in the same language the customer is writing in; keep it concise and friendly, suitable for WhatsApp; ' +
       'never invent facts, prices, order numbers, availability, or promises that are not supported by the conversation or the business context below; ' +
       'output only the message text — no quotes, no "Reply:" label, no preamble.',
@@ -86,6 +120,13 @@ export function buildSystemPrompt(args: {
     parts.push(
       'Customer details on file (use these to verify or confirm customer info if they ask, and avoid repeatedly asking for information already provided here):\n' +
         customerDetails.trim(),
+    )
+  }
+
+  if (bookedSlots && bookedSlots.trim()) {
+    parts.push(
+      'Upcoming booked appointment slots across the calendar (do NOT double-book or offer these taken slots):\n' +
+        bookedSlots.trim(),
     )
   }
 

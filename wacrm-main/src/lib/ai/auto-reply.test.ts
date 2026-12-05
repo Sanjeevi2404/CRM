@@ -24,6 +24,7 @@ vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
 vi.mock('./context', () => ({
   buildConversationContext: h.buildConversationContext,
   loadCustomerDetails: vi.fn(async () => undefined),
+  loadUpcomingBookedSlots: vi.fn(async () => undefined),
 }))
 vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))

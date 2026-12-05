@@ -17,6 +17,7 @@ export interface ChannelItem {
   channel_name: string;
   display_phone_number?: string | null;
   phone_number_id?: string;
+  waba_id?: string | null;
   department_id?: string | null;
 }
 

@@ -131,175 +131,244 @@ function extractSampleValues(
   return sv
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
-    // Syncing rewrites the account-wide template catalog, which is
+    // Syncing rewrites the template catalog per WABA, which is
     // settings-class data: `canEditSettings` and the message_templates
     // insert/update RLS policies (migration 017) both require 'admin'.
-    // Resolving account_id off the profile only proved membership.
     const { supabase, accountId, userId } = await requireRole('admin')
 
     const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
     if (!limit.success) return rateLimitResponse(limit)
 
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
+    const bodyJson = await request.json().catch(() => ({}))
+    const requestedChannelId =
+      typeof bodyJson?.channel_id === 'string' && bodyJson.channel_id.trim()
+        ? bodyJson.channel_id.trim()
+        : null
+    const requestedWabaId =
+      typeof bodyJson?.waba_id === 'string' && bodyJson.waba_id.trim()
+        ? bodyJson.waba_id.trim()
+        : null
+
+    interface SyncTarget {
+      waba_id: string
+      access_token: string
+      channel_name?: string
+    }
+
+    const targetsByWaba = new Map<string, SyncTarget>()
+
+    let chQuery = supabase
+      .from('whatsapp_channels')
+      .select('id, channel_name, waba_id, access_token')
       .eq('account_id', accountId)
-      .single()
 
-    if (configError || !config) {
-      return NextResponse.json(
-        {
-          error:
-            t('common.whatsappNotConfiguredConnect'),
-        },
-        { status: 400 },
-      )
+    if (requestedChannelId) {
+      chQuery = chQuery.eq('id', requestedChannelId)
+    } else if (requestedWabaId) {
+      chQuery = chQuery.eq('waba_id', requestedWabaId)
     }
 
-    if (!config.waba_id) {
-      return NextResponse.json(
-        {
-          error:
-            t('common.wabaIdMissing'),
-        },
-        { status: 400 },
-      )
-    }
-
-    const accessToken = decrypt(config.access_token)
-
-    const metaTemplates: MetaTemplate[] = []
-    let nextUrl:
-      | string
-      | null = `${META_API_BASE}/${config.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score`
-    const PAGE_CAP = 20
-    let pageCount = 0
-
-    while (nextUrl && pageCount < PAGE_CAP) {
-      pageCount++
-      const metaRes: Response = await fetch(nextUrl, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      })
-
-      if (!metaRes.ok) {
-        let metaErr = t('templates.metaApiStatus', { status: metaRes.status })
-        try {
-          const body = await metaRes.json()
-          if (body?.error?.message) metaErr = body.error.message
-        } catch {
-          // response wasn't JSON — keep the fallback
-        }
-        return NextResponse.json({ error: metaErr }, { status: 502 })
+    const { data: channelRows } = await chQuery
+    for (const ch of (channelRows ?? []) as Array<{
+      channel_name?: string
+      waba_id?: string | null
+      access_token?: string | null
+    }>) {
+      if (ch.waba_id && ch.access_token && !targetsByWaba.has(ch.waba_id)) {
+        targetsByWaba.set(ch.waba_id, {
+          waba_id: ch.waba_id,
+          access_token: ch.access_token,
+          channel_name: ch.channel_name,
+        })
       }
-
-      const metaBody: {
-        data?: MetaTemplate[]
-        paging?: { next?: string }
-      } = await metaRes.json()
-      if (metaBody.data) metaTemplates.push(...metaBody.data)
-      nextUrl = metaBody.paging?.next ?? null
     }
 
-    let inserted = 0
-    let updated = 0
-    const errors: { name: string; language: string; message: string }[] = []
-
-    for (const t of metaTemplates) {
-      const body = (t.components ?? []).find((c) => c.type === 'BODY')
-      const header = (t.components ?? []).find((c) => c.type === 'HEADER')
-      const footer = (t.components ?? []).find((c) => c.type === 'FOOTER')
-      const buttons = (t.components ?? []).find((c) => c.type === 'BUTTONS')
-
-      const parsedButtons = parseButtons(buttons?.buttons)
-      const sampleValues = extractSampleValues(body, header)
-
-      const headerFormat = header?.format?.toUpperCase()
-      const headerType =
-        headerFormat === 'TEXT' ||
-        headerFormat === 'IMAGE' ||
-        headerFormat === 'VIDEO' ||
-        headerFormat === 'DOCUMENT'
-          ? headerFormat.toLowerCase()
-          : null
-
-      const row = {
-        // Account tenancy + user audit, same split as the submit
-        // route. account_id is NOT NULL on message_templates
-        // post-017, so an INSERT without it errors.
-        account_id: accountId,
-        user_id: userId,
-        name: t.name,
-        category: normalizeCategory(t.category),
-        language: t.language,
-        header_type: headerType,
-        header_content: header?.text ?? null,
-        header_handle: header?.example?.header_handle?.[0] ?? null,
-        body_text: body?.text ?? '',
-        footer_text: footer?.text ?? null,
-        buttons: parsedButtons.length ? parsedButtons : null,
-        sample_values: sampleValues,
-        status: normalizeStatus(t.status),
-        meta_template_id: t.id,
-        quality_score: normalizeQualityScore(t.quality_score),
-        updated_at: new Date().toISOString(),
-      }
-
-      const { data: existing, error: lookupErr } = await supabase
-        .from('message_templates')
-        .select('id')
+    if (targetsByWaba.size === 0 || (!requestedChannelId && !requestedWabaId)) {
+      const { data: legacyConfig } = await supabase
+        .from('whatsapp_config')
+        .select('*')
         .eq('account_id', accountId)
-        .eq('name', t.name)
-        .eq('language', t.language)
         .maybeSingle()
 
-      if (lookupErr) {
+      if (
+        legacyConfig?.waba_id &&
+        legacyConfig?.access_token &&
+        (!requestedWabaId || legacyConfig.waba_id === requestedWabaId) &&
+        !targetsByWaba.has(legacyConfig.waba_id)
+      ) {
+        targetsByWaba.set(legacyConfig.waba_id, {
+          waba_id: legacyConfig.waba_id,
+          access_token: legacyConfig.access_token,
+        })
+      }
+    }
+
+    const targets = Array.from(targetsByWaba.values())
+    if (targets.length === 0) {
+      return NextResponse.json(
+        { error: t('common.whatsappNotConfiguredConnect') },
+        { status: 400 },
+      )
+    }
+
+    let totalFetched = 0
+    let inserted = 0
+    let updated = 0
+    let truncated = false
+    const errors: { name: string; language: string; message: string }[] = []
+    const syncedWabas: string[] = []
+    const PAGE_CAP = 20
+
+    for (const target of targets) {
+      const accessToken = decrypt(target.access_token)
+      const metaTemplates: MetaTemplate[] = []
+      let nextUrl:
+        | string
+        | null = `${META_API_BASE}/${target.waba_id}/message_templates?limit=100&fields=id,name,language,status,category,components,quality_score`
+      let pageCount = 0
+      let targetFailedError: { message: string } | null = null
+
+      while (nextUrl && pageCount < PAGE_CAP) {
+        pageCount++
+        const metaRes: Response = await fetch(nextUrl, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        })
+
+        if (!metaRes.ok) {
+          let metaErr = t('templates.metaApiStatus', { status: metaRes.status })
+          try {
+            const body = await metaRes.json()
+            if (body?.error?.message) metaErr = body.error.message
+          } catch {
+            // response wasn't JSON — keep the fallback
+          }
+          targetFailedError = { message: metaErr }
+          break
+        }
+
+        const metaBody: {
+          data?: MetaTemplate[]
+          paging?: { next?: string }
+        } = await metaRes.json()
+        if (metaBody.data) metaTemplates.push(...metaBody.data)
+        nextUrl = metaBody.paging?.next ?? null
+      }
+
+      if (targetFailedError) {
+        if (targets.length === 1) {
+          return NextResponse.json({ error: targetFailedError.message }, { status: 502 })
+        }
         errors.push({
-          name: t.name,
-          language: t.language,
-          message: lookupErr.message,
+          name: target.channel_name || `WABA ${target.waba_id}`,
+          language: '-',
+          message: targetFailedError.message,
         })
         continue
       }
 
-      if (existing?.id) {
-        const { error: updErr } = await supabase
-          .from('message_templates')
-          .update(row)
-          .eq('id', existing.id)
-        if (updErr) {
-          errors.push({
-            name: t.name,
-            language: t.language,
-            message: updErr.message,
-          })
-        } else {
-          updated++
+      syncedWabas.push(target.waba_id)
+      totalFetched += metaTemplates.length
+      if (pageCount >= PAGE_CAP && nextUrl !== null) {
+        truncated = true
+      }
+
+      for (const tmpl of metaTemplates) {
+        const body = (tmpl.components ?? []).find((c) => c.type === 'BODY')
+        const header = (tmpl.components ?? []).find((c) => c.type === 'HEADER')
+        const footer = (tmpl.components ?? []).find((c) => c.type === 'FOOTER')
+        const buttons = (tmpl.components ?? []).find((c) => c.type === 'BUTTONS')
+
+        const parsedButtons = parseButtons(buttons?.buttons)
+        const sampleValues = extractSampleValues(body, header)
+
+        const headerFormat = header?.format?.toUpperCase()
+        const headerType =
+          headerFormat === 'TEXT' ||
+          headerFormat === 'IMAGE' ||
+          headerFormat === 'VIDEO' ||
+          headerFormat === 'DOCUMENT'
+            ? headerFormat.toLowerCase()
+            : null
+
+        const row = {
+          account_id: accountId,
+          user_id: userId,
+          waba_id: target.waba_id,
+          name: tmpl.name,
+          category: normalizeCategory(tmpl.category),
+          language: tmpl.language,
+          header_type: headerType,
+          header_content: header?.text ?? null,
+          header_handle: header?.example?.header_handle?.[0] ?? null,
+          body_text: body?.text ?? '',
+          footer_text: footer?.text ?? null,
+          buttons: parsedButtons.length ? parsedButtons : null,
+          sample_values: sampleValues,
+          status: normalizeStatus(tmpl.status),
+          meta_template_id: tmpl.id,
+          quality_score: normalizeQualityScore(tmpl.quality_score),
+          updated_at: new Date().toISOString(),
         }
-      } else {
-        const { error: insErr } = await supabase
+
+        const { data: existing, error: lookupErr } = await supabase
           .from('message_templates')
-          .insert(row)
-        if (insErr) {
+          .select('id')
+          .eq('account_id', accountId)
+          .eq('waba_id', target.waba_id)
+          .eq('name', tmpl.name)
+          .eq('language', tmpl.language)
+          .maybeSingle()
+
+        if (lookupErr) {
           errors.push({
-            name: t.name,
-            language: t.language,
-            message: insErr.message,
+            name: tmpl.name,
+            language: tmpl.language,
+            message: lookupErr.message,
           })
+          continue
+        }
+
+        if (existing?.id) {
+          const { error: updErr } = await supabase
+            .from('message_templates')
+            .update(row)
+            .eq('id', existing.id)
+          if (updErr) {
+            errors.push({
+              name: tmpl.name,
+              language: tmpl.language,
+              message: updErr.message,
+            })
+          } else {
+            updated++
+          }
         } else {
-          inserted++
+          const { error: insErr } = await supabase
+            .from('message_templates')
+            .insert(row)
+          if (insErr) {
+            errors.push({
+              name: tmpl.name,
+              language: tmpl.language,
+              message: insErr.message,
+            })
+          } else {
+            inserted++
+          }
         }
       }
     }
 
     return NextResponse.json({
       success: errors.length === 0,
-      total: metaTemplates.length,
+      total: totalFetched,
       inserted,
       updated,
+      synced_wabas: syncedWabas,
       errors,
-      truncated: pageCount >= PAGE_CAP && nextUrl !== null,
+      truncated,
     })
   } catch (error) {
     // Auth failures map to 401/403 rather than being folded into the

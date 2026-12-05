@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
-import { buildConversationContext, loadCustomerDetails } from '@/lib/ai/context'
+import {
+  buildConversationContext,
+  loadCustomerDetails,
+  loadUpcomingBookedSlots,
+} from '@/lib/ai/context'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
@@ -92,8 +96,8 @@ export async function POST(request: Request) {
       )
     }
 
-    // Ground the draft in the account's knowledge base and customer profile (best-effort).
-    const [knowledge, customerDetails] = await Promise.all([
+    // Ground the draft in the account's knowledge base, customer profile, and upcoming booked slots (best-effort).
+    const [knowledge, customerDetails, bookedSlots] = await Promise.all([
       retrieveKnowledge(
         supabase,
         accountId,
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
         latestUserMessage(messages),
       ),
       loadCustomerDetails(supabase, accountId, conversation.contact_id),
+      loadUpcomingBookedSlots(supabase, accountId),
     ])
 
     const systemPrompt = buildSystemPrompt({
@@ -108,6 +113,7 @@ export async function POST(request: Request) {
       mode: 'draft',
       knowledge,
       customerDetails,
+      bookedSlots,
     })
 
     const { text, usage } = await generateReply({ config, systemPrompt, messages })

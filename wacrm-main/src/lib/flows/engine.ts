@@ -65,7 +65,11 @@ import {
   AUTO_ADVANCING_NODE_TYPES,
 } from "./types";
 import { loadAiConfig } from "@/lib/ai/config";
-import { buildConversationContext, loadCustomerDetails } from "@/lib/ai/context";
+import {
+  buildConversationContext,
+  loadCustomerDetails,
+  loadUpcomingBookedSlots,
+} from "@/lib/ai/context";
 import { retrieveKnowledge } from "@/lib/ai/knowledge";
 import { generateReply } from "@/lib/ai/generate";
 import { buildSystemPrompt } from "@/lib/ai/defaults";
@@ -955,7 +959,7 @@ async function advanceFromNodeKey(
             ? await buildConversationContext(db, run.conversation_id)
             : [];
 
-          const [knowledge, customerDetails] = await Promise.all([
+          const [knowledge, customerDetails, bookedSlots] = await Promise.all([
             cfg.use_knowledge_base !== false
               ? retrieveKnowledge(
                 db,
@@ -965,6 +969,7 @@ async function advanceFromNodeKey(
               )
               : Promise.resolve([]),
             loadCustomerDetails(db, run.account_id, run.contact_id),
+            loadUpcomingBookedSlots(db, run.account_id),
           ]);
 
           const customPrompt = cfg.prompt
@@ -976,6 +981,7 @@ async function advanceFromNodeKey(
             mode: "auto_reply",
             knowledge,
             customerDetails,
+            bookedSlots,
           });
 
           const gen = await generateReply({

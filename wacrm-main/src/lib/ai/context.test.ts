@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildConversationContext, loadCustomerDetails } from './context'
+import {
+  buildConversationContext,
+  loadCustomerDetails,
+  loadUpcomingBookedSlots,
+} from './context'
+import { buildSystemPrompt } from './defaults'
 
 /** Minimal fake matching the query chain in buildConversationContext:
  *  from().select().eq().eq().order().limit() → { data, error }. */
@@ -96,5 +101,64 @@ describe('loadCustomerDetails', () => {
     expect(details).toContain('Service/Type: New RO Purifier')
     expect(details).toContain('Area/Location: Coimbatore')
     expect(details).toContain('Requirement/Details: 25 LPH RO purifier for home')
+  })
+})
+
+describe('loadUpcomingBookedSlots', () => {
+  it('formats upcoming non-cancelled appointment slots', async () => {
+    const rows = [
+      {
+        appointment_date: '2026-12-04',
+        appointment_time: '06:00 PM',
+        appointment_type: 'Installation',
+        status: 'confirmed',
+      },
+      {
+        appointment_date: '2026-12-05',
+        appointment_time: '10:00 AM',
+        appointment_type: null,
+        status: 'pending',
+      },
+    ]
+    const mockDb = {
+      from: () => {
+        const query: Record<string, unknown> = {
+          select: () => query,
+          eq: () => query,
+          gte: () => query,
+          neq: () => query,
+          order: () => query,
+          limit: () => Promise.resolve({ data: rows, error: null }),
+        }
+        return query
+      },
+    } as unknown as SupabaseClient
+
+    const res = await loadUpcomingBookedSlots(
+      mockDb,
+      'acct-1',
+      new Date('2026-12-04T11:35:00Z'),
+      'Asia/Kolkata',
+    )
+    expect(res).toContain('- 2026-12-04 at 06:00 PM (Installation)')
+    expect(res).toContain('- 2026-12-05 at 10:00 AM')
+  })
+})
+
+describe('buildSystemPrompt', () => {
+  it('injects current date/time, anti-past-slot rule, and booked slots', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: 'Book service appointments.',
+      mode: 'auto_reply',
+      bookedSlots: '- 2026-12-04 at 06:00 PM (Service)',
+      now: new Date('2026-12-04T11:35:00Z'), // 5:05 PM IST
+      timeZone: 'Asia/Kolkata',
+    })
+    expect(prompt).toContain('2026-12-04')
+    expect(prompt).toContain('05:05 PM')
+    expect(prompt).toMatch(/timezone: Asia\/(Kolkata|Calcutta)/)
+    expect(prompt).toContain('NEVER suggest, offer, or book a date or time slot that is in the past')
+    expect(prompt).toContain('Upcoming booked appointment slots across the calendar')
+    expect(prompt).toContain('- 2026-12-04 at 06:00 PM (Service)')
   })
 })

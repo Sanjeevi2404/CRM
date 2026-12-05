@@ -28,6 +28,7 @@ const t = getT('Api')
 function buildUpsertRow(
   accountId: string,
   userId: string,
+  wabaId: string | null,
   payload: TemplatePayload,
   extras: {
     status: 'DRAFT' | string
@@ -36,14 +37,9 @@ function buildUpsertRow(
   },
 ) {
   return {
-    // Account tenancy — required NOT NULL on message_templates as
-    // of migration 017. Without this an INSERT throws on the
-    // not-null constraint.
     account_id: accountId,
-    // Original author — kept as audit only. The unique index is
-    // still on (user_id, name, language) — see the upsert helper
-    // for the cross-teammate dedup follow-up.
     user_id: userId,
+    waba_id: wabaId,
     name: payload.name,
     category: payload.category,
     language: payload.language,
@@ -69,14 +65,28 @@ async function upsertTemplateRow(
   supabase: SupabaseClient,
   row: ReturnType<typeof buildUpsertRow>,
 ) {
-  // TODO(account-sharing): conflict target is still scoped to
-  // user_id. Once a follow-up migration drops the legacy unique
-  // index on (user_id, name, language) and adds (account_id,
-  // name, language), switch `onConflict` here so two teammates
-  // can't shadow each other's same-named template.
+  let lookup = supabase
+    .from('message_templates')
+    .select('id')
+    .eq('account_id', row.account_id)
+    .eq('name', row.name)
+    .eq('language', row.language)
+
+  lookup = row.waba_id ? lookup.eq('waba_id', row.waba_id) : lookup.is('waba_id', null)
+  const { data: existing } = await lookup.maybeSingle()
+
+  if (existing?.id) {
+    return supabase
+      .from('message_templates')
+      .update(row)
+      .eq('id', existing.id)
+      .select()
+      .single()
+  }
+
   return supabase
     .from('message_templates')
-    .upsert(row, { onConflict: 'user_id,name,language' })
+    .insert(row)
     .select()
     .single()
 }
@@ -108,9 +118,12 @@ export async function POST(request: Request) {
     const limit = checkRateLimit(`whatsapp-admin:${userId}`, RATE_LIMITS.whatsappAdmin)
     if (!limit.success) return rateLimitResponse(limit)
 
-    let payload: TemplatePayload
+    let payload: TemplatePayload & { channel_id?: string | null; waba_id?: string | null }
     try {
-      payload = (await request.json()) as TemplatePayload
+      payload = (await request.json()) as TemplatePayload & {
+        channel_id?: string | null
+        waba_id?: string | null
+      }
     } catch {
       return NextResponse.json({ error: t('templates.invalidJsonBody') }, { status: 400 })
     }
@@ -140,34 +153,63 @@ export async function POST(request: Request) {
 
     let metaTemplateId: string
     let metaStatus: string
+    let targetWabaId: string | null = payload.waba_id?.trim() || null
 
     if (dryRun) {
       metaTemplateId = `dry-run-${crypto.randomUUID()}`
       metaStatus = 'PENDING'
     } else {
-      const { data: config, error: configError } = await supabase
-        .from('whatsapp_config')
-        .select('*')
-        .eq('account_id', accountId)
-        .single()
-      if (configError || !config) {
+      let config: { waba_id?: string | null; access_token?: string | null } | null = null
+
+      if (payload.channel_id) {
+        const { data: ch } = await supabase
+          .from('whatsapp_channels')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .eq('id', payload.channel_id)
+          .maybeSingle()
+        if (ch) config = ch
+      }
+      if (!config && targetWabaId) {
+        const { data: chList } = await supabase
+          .from('whatsapp_channels')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .eq('waba_id', targetWabaId)
+          .limit(1)
+        if (chList?.[0]) config = chList[0]
+      }
+      if (!config && !payload.channel_id && !targetWabaId) {
+        const { data: defaultCh } = await supabase
+          .from('whatsapp_channels')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .eq('is_default', true)
+          .maybeSingle()
+        if (defaultCh) config = defaultCh
+      }
+      if (!config) {
+        const { data: legacyConfig } = await supabase
+          .from('whatsapp_config')
+          .select('waba_id, access_token')
+          .eq('account_id', accountId)
+          .maybeSingle()
+        if (legacyConfig) config = legacyConfig
+      }
+
+      if (!config || !config.access_token) {
         return NextResponse.json(
-          {
-            error:
-              t('common.whatsappNotConfiguredConnect'),
-          },
+          { error: t('common.whatsappNotConfiguredConnect') },
           { status: 400 },
         )
       }
       if (!config.waba_id) {
         return NextResponse.json(
-          {
-            error:
-              t('common.wabaIdMissing'),
-          },
+          { error: t('common.wabaIdMissing') },
           { status: 400 },
         )
       }
+      targetWabaId = config.waba_id
 
       const accessToken = decrypt(config.access_token)
 
@@ -200,7 +242,7 @@ export async function POST(request: Request) {
         // until they fix and re-submit.
         await upsertTemplateRow(
           supabase,
-          buildUpsertRow(accountId, userId, payload, {
+          buildUpsertRow(accountId, userId, targetWabaId, payload, {
             status: 'DRAFT',
             metaTemplateId: null,
             submissionError: message,
@@ -220,7 +262,7 @@ export async function POST(request: Request) {
 
     const { data: row, error: upsertErr } = await upsertTemplateRow(
       supabase,
-      buildUpsertRow(accountId, userId, payload, {
+      buildUpsertRow(accountId, userId, targetWabaId, payload, {
         status: normalizeStatus(metaStatus),
         metaTemplateId,
         submissionError: null,
